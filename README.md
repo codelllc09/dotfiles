@@ -16,7 +16,7 @@
 
 | 命令 | 額外部署的桌面設定 |
 |---|---|
-| `./install.sh niri` | `niri`、`noctalia` |
+| `./install.sh niri` | `niri`、`noctalia`、Fcitx 5 與 Rime 個人設定 |
 | `./install.sh gnome` | `gnome`、`vicinae` |
 | `./install.sh all` | 上述兩套桌面的設定 |
 
@@ -25,6 +25,10 @@
 使用預設 XDG 路徑時，可用 GNU Stow 單獨部署工具。例如在倉庫根目錄執行 `stow --no-folding --ignore='^tests$' -t "$HOME" nvim`，即可連結 Neovim 設定並略過測試目錄。[GNU Stow 手冊](https://www.gnu.org/software/stow/manual/html_node/Invoking-Stow.html)
 
 ## Niri 與 Noctalia
+
+[Fcitx 5 與徐碼的部署、詞庫遷移及更新](fcitx5/README.md)
+
+### 桌面服務
 
 安裝 Niri、Noctalia、kitty、Fcitx 5 及其 Rime 引擎。剪貼簿圖片標註另用 wl-clipboard 的 `wl-paste`。連結設定後執行以下命令，兩個服務會在下次登入 Niri 時啟動。
 
@@ -109,7 +113,7 @@ dconf dump /org/gnome/shell/extensions/astra-monitor/ > ~/dotfiles/gnome/.config
 
 1. 在 kitty 按 `Ctrl+Shift+F6` 查看載入的設定，用 `Ctrl+Shift+Enter` 向右分割、`Ctrl+Shift+E` 向下分割。
 2. 在窗格內啟動受監視的 agent，確認分頁列顯示狀態。每個 kitty 程序的快照預設寫在 `~/.local/state/kitty-herd/current.<pid>.json`，狀態轉換記錄在同目錄下的 `transitions.jsonl`。設定了 `XDG_STATE_HOME` 時，以該目錄為準。
-3. 切換 Rime 中英文模式，確認分頁列徽章與游標顏色隨之改變。kitty 讀取 `$XDG_RUNTIME_DIR/rime-mode`。新機需另行還原 Rime 使用者目錄的 `lua/codelllc09/mode_hint.lua`，並由輸入方案載入。缺少狀態檔時，徽章顯示 `·`。
+3. 切換 Rime 中英文模式，確認分頁列徽章與游標顏色隨之改變。kitty 讀取 `$XDG_RUNTIME_DIR/rime-mode`。徐碼倉庫提供 `lua/codelllc09/mode_hint.lua`，拼音個人補丁也會載入它。缺少狀態檔時，徽章顯示 `·`。
 
 ### Neovim 使用指南
 

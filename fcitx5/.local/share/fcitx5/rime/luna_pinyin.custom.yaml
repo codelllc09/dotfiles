@@ -1,0 +1,10 @@
+# luna_pinyin.custom.yaml
+# 仅切换到聚合词库（自带 + 汉语大词典扩充），其余保持发行版默认。
+# 部署位置：%APPDATA%\Rime (Windows) / ~/.config/ibus/rime (Linux)
+# 於重新部署後生效
+
+patch:
+  engine/processors/@before 0: lua_processor@*codelllc09/mode_hint
+  # 每次切换到本方案时默认西文状态（switches 列表合并替换）
+  "switches/@0/reset": 1
+  translator/dictionary: luna_pinyin.extended

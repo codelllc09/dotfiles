@@ -1,18 +1,24 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # 按桌面将选定包中的配置逐文件链接到家目录。
 set -euo pipefail
 
 usage() {
   cat <<'EOF'
 用法：./install.sh [niri|gnome|all]
+      ./install.sh fcitx5 [install|apply|capture]
 各模式均部署 kitty、Bash、Emacs、Dolphin（kde）、Neovim、Yazi 的配置。
-  niri   加上 niri、noctalia
+  niri   加上 niri、noctalia 和 Fcitx5/Rime
   gnome  加上 gnome、vicinae
   all    加上两套桌面的配置
 省略参数时识别当前桌面，无法识别时请明确指定。
 请从 Git 工作副本部署。遇到目标冲突时保留原文件，汇总后以状态 1 退出。
 EOF
 }
+
+if [[ ${1:-} == fcitx5 ]]; then
+  shift
+  exec bash "$(dirname -- "$0")/scripts/fcitx5.sh" "$@"
+fi
 
 if (( $# > 1 )); then
   usage >&2
@@ -174,3 +180,6 @@ fi
 
 install_blesh
 report_optional_shell_tools
+if [[ $profile == niri || $profile == all ]]; then
+  bash "$repo_root/scripts/fcitx5.sh"
+fi

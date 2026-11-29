@@ -3,7 +3,11 @@
 *.tmp
 /bash/.config/bash/env.local.bash
 /bash/.config/bash/secret.bash
-# rime 用戶資料庫（將來收編 rime 包時）
+# Rime 個人補丁由 dotfiles 維護，主方案、學習資料和快取各自保存。
+/fcitx5/.config/fcitx5/conf/cached_layouts
+/fcitx5/.local/share/fcitx5/rime/*
+!/fcitx5/.local/share/fcitx5/rime/default.custom.yaml
+!/fcitx5/.local/share/fcitx5/rime/luna_pinyin.custom.yaml
 *.userdb/
 *.userdb
 installation.yaml

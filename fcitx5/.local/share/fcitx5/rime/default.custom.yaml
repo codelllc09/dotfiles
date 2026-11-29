@@ -1,0 +1,10 @@
+# customization 元数据头（Weasel 0.14.3 / 2022 生成）已移除（2026-11-04）：
+# Windows 时代装饰，librime 只读 patch 节。
+patch:
+  ascii_composer/switch_key/Caps_Lock: noop # Caps Lock 不切换中西文
+  ascii_composer/switch_key/Shift_L: commit_code # 左 Shift 切换中西文
+  ascii_composer/switch_key/Shift_R: commit_code # 右 Shift 切换中西文
+  "menu/page_size": 7
+  schema_list:
+    - {schema: luna_pinyin}
+    - {schema: xuma_L}
