@@ -133,7 +133,7 @@ link_config() {
 }
 
 echo "部署 $profile 配置：${packages[*]}"
-exclude_paths=(':(exclude)nvim/tests/**')
+exclude_paths=(':(exclude,glob)*/README.md' ':(exclude)nvim/tests/**')
 if [[ $profile == niri ]]; then
   exclude_paths+=(':(exclude)kde/.local/bin/dolphin-gnome-restore')
 fi
