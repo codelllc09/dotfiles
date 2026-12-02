@@ -1,0 +1,11 @@
+#!/bin/sh
+for chrome in /run/current-system/sw/bin/google-chrome-stable /usr/bin/google-chrome-stable; do
+    if [ -x "$chrome" ]; then
+        exec "$chrome" \
+            --extensions-on-chrome-urls \
+            --extensions-on-extension-urls \
+            --disable-features=DisableExtensionsOnChromeUrlsSwitch "$@"
+    fi
+done
+echo 'Google Chrome is not installed.' >&2
+exit 127
