@@ -1,7 +1,7 @@
 -- Neovim 配置索引
 -- 搜索 @ 加章节或小节名可直达对应标题。
 --   core        基础选项、文件自动重读、输入法
---   documents   Markdown、Typst、LaTeX、Snacks、PDF 文本阅读
+--   documents   CSV、Markdown、Typst、LaTeX、Snacks、PDF 文本阅读
 --   editing     mini.nvim、快捷键提示、文件和文本导航
 --   git         Neogit、状态页缩进、Gitsigns
 --   agentic     Codex ACP 对话
@@ -185,6 +185,14 @@ do
 end
 
 -- ## @documents 文档阅读
+-- ### @csv CSV、TSV 原文阅读
+do
+  -- Stow 可以单独链接 init.lua，从其实际位置加载同目录下的阅读器。
+  local config_dir = vim.fs.dirname(vim.fn.resolve(debug.getinfo(1, 'S').source:sub(2)))
+  package.preload.csv_source_reader = assert(loadfile(config_dir .. '/lua/csv_source_reader.lua'))
+  require('csv_source_reader').setup()
+end
+
 -- ### @draft 只对 draft 命令打开的文件自动保存
 vim.api.nvim_create_autocmd('User', {
   pattern = 'DraftAutosave',
