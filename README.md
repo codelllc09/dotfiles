@@ -20,6 +20,7 @@ Fedora 44 的 Niri 与 GNOME 个人配置。两套桌面共用终端、编辑器
 | 终端与 Shell | [kitty](kitty/README.md) · [Bash 与 ble.sh](bash/README.md) |
 | 编辑器 | [Emacs](emacs/README.md) · [Neovim](nvim/README.md) |
 | 文件管理器 | [Dolphin](kde/README.md) · [Yazi](yazi/README.md) |
+| 浏览器 | [Google Chrome 启动脚本](chrome/.local/bin/google-chrome) |
 
 ## 部署与维护约定
 
