@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # @vicinae.schemaVersion 1
 # @vicinae.title Translate (Baidu)
 # @vicinae.icon 🌐

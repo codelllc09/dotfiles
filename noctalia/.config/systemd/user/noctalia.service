@@ -8,7 +8,7 @@ StartLimitBurst=5
 [Service]
 Type=exec
 Slice=session.slice
-ExecStart=/usr/bin/noctalia
+ExecStart=/usr/bin/env noctalia
 Restart=on-failure
 RestartSec=2s
 

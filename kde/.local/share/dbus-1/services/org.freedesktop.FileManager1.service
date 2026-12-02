@@ -1,4 +1,4 @@
 [D-BUS Service]
 Name=org.freedesktop.FileManager1
-Exec=/usr/bin/dolphin --daemon
+Exec=/usr/bin/env dolphin --daemon
 SystemdService=plasma-dolphin.service

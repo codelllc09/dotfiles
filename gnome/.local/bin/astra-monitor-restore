@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # 恢复 Astra Monitor（GNOME 顶栏系统监控扩展）本体与配置。幂等可重跑。
 # 流程：扩展未装则从 EGO 下载安装 → dconf load 覆盖写配置 → 启用。
 # 配置快照基于 v43（EGO 62）/ GNOME Shell 50.4。

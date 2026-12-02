@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # 產生 Dolphin 在 GNOME 下用的視窗按鈕風格（GNOME 的 – □ ✕）。冪等可重跑。
 #
 # 背景：Qt 的 Adwaita 視窗裝飾外掛會畫 GNOME 式圓形按鈕底，但按鈕符號是向

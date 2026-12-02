@@ -267,7 +267,7 @@ layout {
 // which may be more convenient to use.
 // See the binds section below for more spawn examples.
 
-spawn-at-startup "/usr/bin/kdeconnect-indicator"
+spawn-at-startup "kdeconnect-indicator"
 
 // To run a shell command (with variables, pipes, etc.), use spawn-sh-at-startup:
 // spawn-sh-at-startup "qs -c ~/source/qs/MyAwesomeShell"
@@ -386,8 +386,8 @@ binds {
 
     // Suggested binds for running programs: terminal, app launcher, screen locker.
     Mod+T hotkey-overlay-title="Open kitty" { spawn "kitty" "--single-instance"; }
-    Mod+D hotkey-overlay-title="Noctalia Launcher" { spawn "/usr/bin/noctalia" "msg" "panel-toggle" "launcher"; }
-    Mod+S hotkey-overlay-title="Noctalia Control Center" { spawn "/usr/bin/noctalia" "msg" "panel-toggle" "control-center"; }
+    Mod+D hotkey-overlay-title="Noctalia Launcher" { spawn "noctalia" "msg" "panel-toggle" "launcher"; }
+    Mod+S hotkey-overlay-title="Noctalia Control Center" { spawn "noctalia" "msg" "panel-toggle" "control-center"; }
     Super+Alt+L hotkey-overlay-title="Lock the Screen: swaylock" { spawn "swaylock"; }
 
     // Use spawn-sh to run a shell command. Do this if you need pipes, multiple commands, etc.
@@ -635,9 +635,9 @@ binds {
     Print { screenshot; }
     Ctrl+Print { screenshot-screen; }
     Alt+Print { screenshot-window; }
-    Mod+Y hotkey-overlay-title="Noctalia Clipboard History" { spawn "/usr/bin/noctalia" "msg" "panel-toggle" "clipboard"; }
+    Mod+Y hotkey-overlay-title="Noctalia Clipboard History" { spawn "noctalia" "msg" "panel-toggle" "clipboard"; }
     Mod+Shift+Y repeat=false hotkey-overlay-title="標註剪貼簿圖片" { spawn-sh r#"exec "$HOME/.local/bin/noctalia-annotate-clipboard""#; }
-    Mod+N hotkey-overlay-title="Noctalia Notifications" { spawn "/usr/bin/noctalia" "msg" "panel-toggle" "control-center" "notifications"; }
+    Mod+N hotkey-overlay-title="Noctalia Notifications" { spawn "noctalia" "msg" "panel-toggle" "control-center" "notifications"; }
 
     // Applications such as remote-desktop clients and software KVM switches may
     // request that niri stops processing the keyboard shortcuts defined here

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # 恢复 dotfiles 管理的 GNOME 全局快捷键。幂等可重跑。
 # custom0: Super+R -> Vicinae
 # custom1: Ctrl+Print -> GNOME 交互式截圖完成後進入 Gradia
