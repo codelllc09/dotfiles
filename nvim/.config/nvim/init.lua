@@ -31,6 +31,10 @@ vim.opt.signcolumn = 'yes'      -- Git / 诊断符号栏固定显示，避免正
 vim.opt.laststatus = 3          -- 所有窗口共用一条底部状态栏
 vim.opt.showmode = false        -- 模式交给状态栏显示，避免重复的 -- INSERT --
 
+-- Stow 可单独链接 init.lua，实际目录仍提供语法等运行时文件。
+local config_dir = vim.fs.dirname(vim.fn.resolve(debug.getinfo(1, 'S').source:sub(2)))
+vim.opt.runtimepath:append(config_dir)
+
 -- ### @syntax-colors 代码用经典 Vim 语法色，界面沿用 Neovim 默认主题
 do
   -- 深、浅背景的前景色取自 $VIMRUNTIME/colors/vim.lua。
@@ -187,8 +191,6 @@ end
 -- ## @documents 文档阅读
 -- ### @csv CSV、TSV 原文阅读
 do
-  -- Stow 可以单独链接 init.lua，从其实际位置加载同目录下的阅读器。
-  local config_dir = vim.fs.dirname(vim.fn.resolve(debug.getinfo(1, 'S').source:sub(2)))
   package.preload.csv_source_reader = assert(loadfile(config_dir .. '/lua/csv_source_reader.lua'))
   require('csv_source_reader').setup()
 end

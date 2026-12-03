@@ -6,7 +6,7 @@ usage() {
   cat <<'EOF'
 用法：./install.sh [niri|gnome|all]
       ./install.sh fcitx5 [install|apply|capture]
-各模式均部署 kitty、Bash、Emacs、Dolphin（kde）、Neovim、Yazi 和 Chrome 的配置。
+各模式均部署 kitty、Bash、Emacs、Dolphin（kde）、Neovim、Yazi 的配置。
   niri   加上 niri、noctalia 和 Fcitx5/Rime
   gnome  加上 gnome、vicinae
   all    加上两套桌面的配置
@@ -42,7 +42,7 @@ fi
 
 niri_packages=(niri noctalia)
 gnome_packages=(gnome vicinae)
-packages=(kitty bash emacs kde nvim yazi chrome)
+packages=(kitty bash emacs kde nvim yazi)
 case "$profile" in
   niri)  packages+=("${niri_packages[@]}") ;;
   gnome) packages+=("${gnome_packages[@]}") ;;
