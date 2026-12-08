@@ -29,6 +29,10 @@
       "rev": "a2f694478be07f89c2d03cc17858a8745a400c4b",
       "src": "https://github.com/nvim-treesitter/nvim-treesitter"
     },
+    "pi-ide-context": {
+      "rev": "4311ab73f0d592dd57a6ed39c9c92f853e7a24d3",
+      "src": "https://github.com/Andy8647/pi-ide-context"
+    },
     "render-markdown.nvim": {
       "rev": "8e8795368391036643b622875a6da6a51bcd33f4",
       "src": "https://github.com/MeanderingProgrammer/render-markdown.nvim"

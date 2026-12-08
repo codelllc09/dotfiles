@@ -975,6 +975,11 @@ vim.keymap.set({ 'n', 'x' }, '<Leader>an', agentic.new_session, { desc = '新建
 vim.keymap.set('n', '<Leader>ah', agentic.restore_session, { desc = '恢复 Codex 对话' })
 vim.keymap.set('n', '<Leader>aS', agentic.stop_generation, { desc = '停止当前回复' })
 
+-- ## @pi-ide 给 pi 提供编辑器上下文
+-- nvim 侧只把当前 buffer、光标、选区写进 $XDG_RUNTIME_DIR/pi-ide/<pid>.json，
+-- 由 pi 的 pi-ide-context 扩展读取并注入每条 prompt（/ide 连接、/ide off 断开）。
+vim.pack.add({ 'https://github.com/Andy8647/pi-ide-context' })
+
 -- ## @statusline 状态栏
 -- ### @lualine-theme lualine 插件与主题
 vim.pack.add({ 'https://github.com/nvim-lualine/lualine.nvim' })
