@@ -27,6 +27,7 @@ Markdown 使用 render-markdown，Typst 使用 Markview。在 kitty 中，Snacks
 | 要做什么 | 指南 |
 |---|---|
 | 找文件、搜索内容、编辑代码 | [Snacks](.config/nvim/snacks.nvim.help.md) · [mini.nvim](.config/nvim/mini.nvim.help.md) |
+| 多光标批量编辑 | [vim-visual-multi](.config/nvim/vim-visual-multi.help.md) |
 | 查看改动、暂存和提交 | [Gitsigns](.config/nvim/gitsigns.nvim.help.md) · [Neogit](.config/nvim/neogit.help.md) |
 | 阅读 Markdown、预览 Typst | [render-markdown](.config/nvim/render-markdown.nvim.help.md) · [Markview](.config/nvim/markview.nvim.help.md) |
 | 查看快捷键、折叠代码、看状态栏 | [which-key](.config/nvim/which-key.nvim.help.md) · [Treesitter](.config/nvim/nvim-treesitter.help.md) · [lualine](.config/nvim/lualine.nvim.help.md) |

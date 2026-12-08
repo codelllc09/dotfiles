@@ -2,7 +2,7 @@
 -- 搜索 @ 加章节或小节名可直达对应标题。
 --   core        基础选项、文件自动重读、输入法
 --   documents   CSV、Markdown、Typst、LaTeX、Snacks、PDF 文本阅读
---   editing     mini.nvim、快捷键提示、文件和文本导航
+--   editing     多光标、mini.nvim、快捷键提示、文件和文本导航
 --   git         Neogit、状态页缩进、Gitsigns
 --   agentic     Codex ACP 对话
 --   statusline  lualine 主题与布局
@@ -773,6 +773,10 @@ end, { nargs = '?', complete = 'file', desc = '以可搜索的只读文本打开
 vim.keymap.set('n', '<LocalLeader>t', open_pdf_text, { desc = 'PDF 文本阅读模式' })
 
 -- ## @editing 编辑与导航
+-- ### @multicursor 多光标
+-- Ctrl+n 逐个选中匹配项，q 跳过当前项，Esc 退出。
+vim.pack.add({ 'https://github.com/mg979/vim-visual-multi' })
+
 -- ### @mini mini.nvim 模块
 vim.pack.add({ 'https://github.com/nvim-mini/mini.nvim' }) -- 已迁组织：旧 echasnovski 地址靠重定向，改新址免依赖
 require('mini.icons').setup({
