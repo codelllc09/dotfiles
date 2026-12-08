@@ -832,6 +832,15 @@ vim.keymap.set('n', '<Leader>f', function() MiniPick.builtin.files() end, { desc
 vim.keymap.set('n', '<Leader>b', function() MiniPick.builtin.buffers() end, { desc = '切换缓冲区' })
 vim.keymap.set('n', '<Leader>g', function() MiniPick.builtin.grep_live() end, { desc = '实时全文搜索' })
 
+-- ### @terminal Snacks 终端
+local function focus_terminal()
+  snacks.terminal.focus()
+end
+
+vim.keymap.set({ 'n', 't' }, '<C-/>', focus_terminal, { desc = '打开或隐藏终端' })
+-- 有些终端把 Ctrl-/ 编码为 Ctrl-_。
+vim.keymap.set({ 'n', 't' }, '<C-_>', focus_terminal, { desc = '打开或隐藏终端' })
+
 -- ## @git Git 仓库操作与改动预览
 -- ### @neogit Neogit 状态页、区段配色与折叠图标
 vim.pack.add({ 'https://github.com/NeogitOrg/neogit' })
