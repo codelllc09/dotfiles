@@ -1089,6 +1089,8 @@ end
 if pyright ~= '' then
   vim.lsp.config('pyright', {
     cmd = { pyright, '--stdio' },
+    -- 用推送诊断绕过启动时拉取诊断的空结果缓存。
+    init_options = { disablePullDiagnostics = true },
     filetypes = { 'python' },
     root_markers = {
       'pyproject.toml', 'setup.py', 'setup.cfg', 'requirements.txt', '.git',
