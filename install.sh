@@ -6,10 +6,12 @@ usage() {
   cat <<'EOF'
 用法：./install.sh [niri|gnome|all]
       ./install.sh fcitx5 [install|apply|capture]
-各模式均部署 kitty、Bash、Emacs、Dolphin（kde）、Neovim、Yazi 的配置。
+      ./install.sh vscode [--package FILE.vsix]
+三种桌面模式均部署 kitty、Bash、Emacs、Dolphin（kde）、Neovim、Yazi 的配置。
   niri   加上 niri、noctalia 和 Fcitx5/Rime
   gnome  加上 gnome、vicinae
   all    加上两套桌面的配置
+  vscode 单独安装 CSV 原文阅读扩展，或仅打包
 省略参数时识别当前桌面，无法识别时请明确指定。
 请从 Git 工作副本部署。遇到目标冲突时保留原文件，汇总后以状态 1 退出。
 EOF
@@ -18,6 +20,11 @@ EOF
 if [[ ${1:-} == fcitx5 ]]; then
   shift
   exec bash "$(dirname -- "$0")/scripts/fcitx5.sh" "$@"
+fi
+
+if [[ ${1:-} == vscode ]]; then
+  shift
+  exec uv run --offline --no-cache --script "$(dirname -- "$0")/vscode/csv-reader.py" "$@"
 fi
 
 if (( $# > 1 )); then

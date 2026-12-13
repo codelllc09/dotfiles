@@ -12,6 +12,7 @@ Fedora 44 的 Niri 与 GNOME 个人配置。两套桌面共用终端、编辑器
 | GNOME | `./install.sh gnome` | [GNOME 快捷键与顶栏监控](gnome/README.md) · [Vicinae 启动器与剪贴板](vicinae/README.md) |
 | 两套桌面并用 | `./install.sh all` | 安装上述两套桌面配置 |
 | 只装输入法 | `./install.sh fcitx5` | [徐码部署、旧机词库迁移与更新](fcitx5/README.md) |
+| 只装 VS Code 扩展 | `./install.sh vscode` | [CSV 原文阅读](vscode/README.md#csv-原文阅读) |
 
 三种桌面模式都会部署下列共用工具。[WezTerm](wezterm/README.md) 和 [VS Code 界面补丁](vscode/README.md#界面补丁) 可另行部署。
 

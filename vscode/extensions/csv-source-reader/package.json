@@ -1,0 +1,37 @@
+{
+	"name": "csv-source-reader",
+	"displayName": "CSV 原文阅读",
+	"publisher": "local-reading-tools",
+	"version": "1.0.0",
+	"description": "按源码行分页显示 CSV，保留分隔符并按列着色。",
+	"engines": {
+		"vscode": "^1.90.0"
+	},
+	"categories": [
+		"Visualization"
+	],
+	"main": "./extension.js",
+	"extensionKind": [
+		"workspace"
+	],
+	"contributes": {
+		"customEditors": [
+			{
+				"viewType": "localCsv.source",
+				"displayName": "CSV 原文阅读",
+				"priority": "option",
+				"selector": [
+					{
+						"filenamePattern": "*.csv"
+					},
+					{
+						"filenamePattern": "*.tsv"
+					},
+					{
+						"filenamePattern": "*.tab"
+					}
+				]
+			}
+		]
+	}
+}
