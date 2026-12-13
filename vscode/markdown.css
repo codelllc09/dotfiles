@@ -1,0 +1,48 @@
+.md-editor.md-theme-vscode-default {
+    --markdown-font-family: var(--vscode-editor-font-family, "Maple Mono NF CN", Consolas, monospace);
+    --md-marker-font-family: var(--markdown-font-family);
+}
+
+.md-theme-vscode-default :is(.md-fence-spacer, .md-thematic-break-source) {
+    font-family: var(--md-marker-font-family);
+}
+
+.md-with-source-line-numbers {
+    padding-inline-start: calc(var(--md-source-gutter-width, 3ch) + 10px);
+}
+.md-source-line-numbers {
+    position: absolute;
+    top: 0;
+    inset-inline-end: calc(100% + 4px);
+    inline-size: var(--md-source-gutter-width);
+    pointer-events: none;
+    user-select: none;
+    color: var(--vscode-editorLineNumber-foreground, #888);
+    font-family: var(--markdown-font-family, var(--vscode-editor-font-family, monospace));
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+}
+.md-source-line-numbers > span {
+    position: absolute;
+    inset-inline-end: 0;
+    transform: translateY(-50%);
+    white-space: nowrap;
+    direction: ltr;
+}
+.md-source-line-numbers > span::before {
+    content: attr(data-number);
+}
+
+.md-theme-vscode-default mark.md-obsidian-highlight {
+    color: inherit;
+    background-color: color-mix(in srgb, var(--vscode-charts-yellow, #f9e2af) 32%, var(--vscode-editor-background, #1e1e2e));
+    border-radius: 0.15em;
+    box-decoration-break: clone;
+}
+@media (forced-colors: active) {
+    .md-theme-vscode-default mark.md-obsidian-highlight {
+        color: MarkText;
+        background: Mark;
+    }
+}
