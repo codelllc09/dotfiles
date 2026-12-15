@@ -23,20 +23,22 @@ on   = "-"
 run  = "plugin zoom -1"
 desc = "Zoom out hovered file"
 
-# g o: 用系统文件管理器（Nautilus）打开当前目录
+# g o: 用系统文件管理器打开当前目录
 [[mgr.prepend_keymap]]
 on   = [ "g", "o" ]
 run  = 'shell "xdg-open ." --confirm'
 desc = "Open current dir in file explorer"
-
-# <C-o>: 确认后用 mimeopen 选择应用打开光标下的文件（%h）
-[[mgr.prepend_keymap]]
-on   = "<C-o>"
-run  = 'shell "mimeopen --ask %h" --block'
-desc = "Open with (app picker)"
 
 # X: 手输任意命令打开选中文件（open-with-cmd.yazi，已安装）
 [[mgr.prepend_keymap]]
 on   = "X"
 run  = "plugin open-with-cmd"
 desc = "Open with typed command"
+
+# <C-o>: 用系统应用选择器打开 hover 的文件（列出所有注册的 .desktop 应用）
+# 流程: C-o → 确认框(回车) → mimeopen 编号列表 → 输入编号回车打开
+# 注: 26.x 占位符是 %h（hover 文件）；--block 与 --confirm 组合在部分终端下不执行，故只用 --block 走确认框
+[[mgr.prepend_keymap]]
+on   = "<C-o>"
+run  = 'shell "mimeopen --ask %h" --block'
+desc = "Open with (app picker)"
