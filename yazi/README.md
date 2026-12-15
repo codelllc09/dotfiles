@@ -1,19 +1,20 @@
 # Yazi
 
-Yazi 26.9.1 的终端预览、图片缩放与 Wayland 画廊共用一组[自定义键位](.config/yazi/keymap.toml)。[yazi.toml](.config/yazi/yazi.toml) 将预览尺寸上限设为 2000 × 2000。
+Yazi 26.9.1 · [操作速查](.config/yazi/README.md) · [键位](.config/yazi/keymap.toml) · [预览与打开方式](.config/yazi/yazi.toml) · [标签配色](.config/yazi/theme.toml)
 
-## 新机部署
+## 部署
 
-1. 安装 Yazi，从仓库根目录运行任一桌面模式的 `./install.sh`。
-2. 运行 `ya pkg install`，按 [package.toml](.config/yazi/package.toml) 还原 9 个插件及其锁定版本。
-3. 需要 Wayland 画廊与视频缩略图时，用 dnf 安装 `swayimg`、`ffmpegthumbnailer`。本机版本分别为 5.6 与 2.3。
+1. 安装 Yazi 和 Git，在仓库根目录运行任一桌面模式的 `./install.sh`。
+2. 运行 [`~/.config/yazi/scripts/install-plugins.sh`](.config/yazi/scripts/install-plugins.sh)，按 [package.toml](.config/yazi/package.toml) 安装 9 个插件。自定义 XDG 配置目录时，从对应的 `yazi/scripts/` 运行。
 
-## 看图
+插件源码由 `ya` 下载。脚本调用 `ya pkg install`，再将 office.yazi 的 `ya.preview_widgets` 改为 `ya.preview_widget`。重复安装也用此脚本，直接运行 `ya pkg install` 会因本地修改中止。升级 Office 插件时，需核对脚本里的版本和校验值。
 
-| 场景 | 操作 |
+## 按需安装
+
+| 功能 | 依赖 |
 |---|---|
-| 终端内预览 | `T` 最大化或还原预览，`j`／`k` 换图，`+`／`-` 缩放。 |
-| Wayland 画廊 | `Ctrl+T` 打开 swayimg，`Enter` 切换画廊与单图，`Esc` 回到 Yazi。 |
-| 单图浏览 | `PgDn`／`PgUp` 换图，方向键或拖动平移，换图时会重新计算缩放。 |
-
-视频缩略图默认截取片长 10% 处的画面。
+| Wayland 画廊、视频缩略图 | swayimg、ffmpegthumbnailer |
+| 打开方式 | mimeopen（Fedora 的 perl-File-MimeInfo）、GIMP、mpv、VLC（Flatpak） |
+| Office 预览 | LibreOffice、pdftoppm |
+| EPUB、CBZ、CBR 预览 | gnome-epub-thumbnailer、unzip、unrar |
+| [SQLite 预览](.config/yazi/scripts/sqlite-preview.py) | Python 3 标准库 |
