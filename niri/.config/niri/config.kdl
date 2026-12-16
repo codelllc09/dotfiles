@@ -267,6 +267,21 @@ layout {
 // which may be more convenient to use.
 // See the binds section below for more spawn examples.
 
+// TODO 待本机 xwayland-satellite 修复首个窗口的分数缩放问题后，移除此临时补丁。
+// https://github.com/Supreeeme/xwayland-satellite/pull/523
+// 等待 Xft.dpi 初始化，再按已启用屏幕的最小缩放比例校正。
+spawn-sh-at-startup r#"
+    for i in $(seq 1 40); do
+        if xrdb -query | grep -q '^Xft[.]dpi:'; then
+            niri msg -j outputs |
+                jq -r '[.[].logical.scale | numbers] | min // empty | . * 96 | round | "Xft.dpi: " + tostring' |
+                xrdb -nocpp -merge
+            break
+        fi
+        sleep 0.05
+    done
+"#
+
 spawn-at-startup "kdeconnect-indicator"
 
 // To run a shell command (with variables, pipes, etc.), use spawn-sh-at-startup:
