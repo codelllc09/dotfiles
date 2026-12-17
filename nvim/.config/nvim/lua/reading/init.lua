@@ -88,6 +88,9 @@ local function navigate(source, title, method)
   local function open(remaining)
     if not active() then return end
     local clients = vim.lsp.get_clients({ bufnr = buf, method = method:find('/') and method or 'textDocument/' .. method })
+    if #clients == 0 and method == 'prepareCallHierarchy' and vim.bo[buf].filetype == 'lua' then
+      clients = vim.lsp.get_clients({ bufnr = buf, name = 'lua_ls', method = 'textDocument/definition' })
+    end
     if method == 'inlayHint' and #clients == 0 and vim.bo[buf].filetype == 'python' then
       clients = vim.lsp.get_clients({ bufnr = buf, method = 'textDocument/signatureHelp' })
     end

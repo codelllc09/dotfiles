@@ -1,6 +1,8 @@
 # 代码阅读
 
-普通模式按 **空格 r** 看菜单。`r` 开头的键先按一次空格。
+普通模式按 **空格 r** 看菜单。下文的 `ro` 表示依次按空格、`r`、`o`。其他以 `r` 开头的键同理。
+
+想从库函数追到实现，直接看[标准库源码](#标准库源码)。查快捷键看[导航](#导航)和[中文辅助](#中文辅助)。
 
 ## 四种语言试读
 
@@ -49,7 +51,7 @@ nvim '+call cursor(23, 9)' ~/dotfiles/nvim/tests/reading/profile.py
 
 | 按键 | 操作 |
 |---|---|
-| `ro` / `ri` | 它调用谁 / 谁调用它。首项给出所在文件和定义行，只有类型声明时标为「声明」 |
+| `ro` / `ri` | 它调用谁 / 谁调用它。首项显示所查函数的位置，下方列出被调用者或调用者 |
 | `rf` | 引用按文件和函数分组计数，`Ctrl+h/l` 收展，`Tab` 切用途，`Ctrl+g` 切项目、测试、外部 |
 | `[r` / `]r` | 本文件上一处 / 下一处引用。大写 `[R` / `]R` 只跳写入，支持次数和循环，无需空格 |
 | `ru` / `rd` | 查值的来源 / 去向，包含赋值、实参、形参和返回值 |
@@ -70,9 +72,35 @@ nvim '+call cursor(23, 9)' ~/dotfiles/nvim/tests/reading/profile.py
 
 **数据流**　用 Tree-sitter 静态分析 Python、Lua、TS、C。只读当前文件及项目内可解析的直接依赖链，最多 7 个文件、单文件 200 KiB、合计 512 KiB。支持相邻 Python 导入、Lua 模块、TS 相对具名导入、C 本地头文件和同名实现。循环展开一轮，分支和未解析调用显示候选。动态派发、指针别名和跨项目调用可能漏报。
 
-**Python 源码**　每次打开 `ri` / `ro`，按 Pyright 显式环境、已激活环境、项目 `.venv`、PATH 的顺序查解释器。标题显示 CPython 版本。换环境后重新打开即可。同一完整版本共用 `stdpath('cache')/reading/cpython/` 中的索引。
+## 标准库源码
 
-首次查到需要 C 源码的符号时，自动从 python.org 下载当前版本（约 20–30 MB），校验 SHA-256 和源码版本。旧版校验值可取自 pyenv。只追踪 C 直接调用，无法确定时保留「聲明」或「調用處」。不修改语言服务设置。
+任选一条，光标依次对应 `len`、`string.upper`、`strlen`、`Array.map`。
+
+```bash
+nvim '+call cursor(71,29)' ~/dotfiles/nvim/tests/reading/profile.py
+nvim '+call cursor(2,24)' ~/dotfiles/nvim/tests/reading/runtime/probe.lua
+nvim '+call cursor(4,13)' ~/dotfiles/nvim/tests/reading/runtime/probe.c
+nvim '+call cursor(6,22)' ~/dotfiles/nvim/tests/reading/runtime/probe.ts
+```
+
+1. 按 **空格 ro**，看标题里的运行时版本和首项的实现文件。回车进入，`Ctrl+o` 回到原调用行。
+2. 按 **空格 ri** 查谁调用了它。选中带 `×` 的调用者，按 `Tab` 逐处查看。Python 示例中同一行的两个 `len` 分开显示。
+3. 看到「聲明」说明只定位到接口。「調用處」指向实际调用行，目标实现尚未确定。「通用實現」是 glibc 的通用源码，CPU 可能执行专用版本。
+
+### 环境与缓存
+
+每次打开 `ri` 或 `ro` 都重新检测环境。新建 uv 项目环境或切换 Node 版本后，关闭列表再打开，核对标题。项目同名函数优先按语言服务返回的实际位置解析。
+
+| 语言服务 | 如何选择源码 |
+|---|---|
+| Python · Pyright | 依次查 Pyright 显式配置、已激活环境、项目 `.venv`、PATH。优先查看 `.py`，内置函数按 CPython 完整版本查 C 源码 |
+| Lua · LuaLS | Neovim 配置默认用内嵌 LuaJIT。其他项目结合 `.luarc.json[c]` 和 PATH 查实际解释器。用定义、引用和 Tree-sitter 还原调用 |
+| C / C++ · clangd | 按本机 Linux glibc 版本、架构和库文件匹配导出符号。识别到交叉编译或自定义 sysroot 时跳过本机索引 |
+| TS / JS · TypeScript Language Server | 按 `.nvmrc`、`.node-version`、`.tool-versions` 或 Volta 的数字版本匹配本机 Node，未指定时查 PATH。可追到部分 Node 模块和 V8 的 C++、Torque 实现 |
+
+首次查到需要外部源码的声明时，自动下载对应版本并校验。索引工具需 Python 3.11+ 和 `curl`，glibc 还需 `gpgv`、`nm`。下载或匹配失败时保留声明。
+
+用 `:echo stdpath('cache')` 查看缓存根目录。CPython 索引在 `reading/cpython/`，其余在 `reading/runtime-1/`。同一环境跨会话复用。若提示索引损坏，移走提示中的版本目录，再次查询即可重建。
 
 ## 中文辅助
 
@@ -95,9 +123,15 @@ nvim '+call cursor(23, 9)' ~/dotfiles/nvim/tests/reading/profile.py
 
 ```bash
 nvim --clean -l tests/reading/check.lua
+~/.virtualenvs/main/bin/python -I tests/reading/test_cpython.py
+~/.virtualenvs/main/bin/python -I tests/reading/test_runtime.py
 # 本机有上述 Primes 版本时可追加
 nvim --clean -l tests/reading/primes.lua
 for ext in py lua ts c; do
   nvim -n -i NONE --headless "tests/reading/flow.$ext" -c 'luafile tests/reading/integration.lua' -c 'cq!' || break
+done
+# 首次运行会按需下载对应的源码
+for ext in lua c ts; do
+  nvim -n -i NONE --headless "tests/reading/runtime/probe.$ext" -c 'luafile tests/reading/runtime.lua' -c 'cq!' || break
 done
 ```

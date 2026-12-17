@@ -18,6 +18,31 @@ local function marks()
   return api.nvim_buf_get_extmarks(0, api.nvim_get_namespaces()['reading.notes'], 0, -1, { details = true })
 end
 
+local function check_runtime_declarations()
+  local runtime = require('reading.runtime')
+  local folder = dir .. '/node_modules/@types/node'
+  fn.mkdir(folder, 'p')
+  local file = folder .. '/tools.d.ts'
+  assert(fn.writefile({
+    'declare module "node:tools" {',
+    '  export class Gadget { spin(): void }',
+    '  export function spin(): void',
+    '  namespace Inner { function spin(): void }',
+    '}',
+  }, file) == 0)
+  local files = {}
+  local function match(row)
+    return runtime.match('node', {
+      uri = vim.uri_from_fname(file), name = 'spin', selectionRange = { start = { line = row - 1 } },
+    }, files)
+  end
+  assert(not match(2) and not match(4))
+  assert(match(3) == 'node:tools.spin')
+  file = dir .. '/tools.d.ts'
+  assert(fn.writefile({ 'export function spin(): void' }, file) == 0)
+  assert(not match(1))
+end
+
 local function check_builtin_calls()
   local cp = require('reading.cpython')
   local sources = require('reading.cpython.source')
@@ -145,6 +170,7 @@ local function check()
   assert(vim.startswith(fn.stdpath('state'), dir .. '/'))
   assert(vim.startswith(fn.stdpath('cache'), dir .. '/'))
   check_builtin_calls()
+  check_runtime_declarations()
   assert(loadfile('tests/reading/graph.lua'))(dir)
   check_positions()
   vim.o.lines = 20 -- 本屏只包含 lookup 的文档字符串和注释块

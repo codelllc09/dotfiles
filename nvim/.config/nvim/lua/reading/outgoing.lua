@@ -43,13 +43,15 @@ function M.format(item)
       { line:sub(1, first):gsub('^%s+', ''), 'Normal' }, { line:sub(first + 1, last), 'DiagnosticWarn' },
       { line:sub(last + 1), 'Normal' } }
   end
-  local arrow = n.loading and '…' or n.cycle and '↻' or n.expanded and '▾'
+  local arrow = (n.loading or n.indexing) and '…' or n.cycle and '↻' or n.expanded and '▾'
     or (n.children and #n.children == 0) and '·' or '▸'
-  local prefix = item.origin and (file:match('%.pyi$') and '聲明' or '定義') or '  '
+  local stub = not n.native and (file:match('%.pyi$') or file:match('%.d%.[mc]?ts$') or n.runtime_key
+    or item.file:match('^/usr/include/.*%.h$') or item.file:find('/lua_ls/meta/', 1, true))
+  local prefix = item.origin and (stub and '聲明' or '定義') or '  '
   local width = math.min(21, math.floor(vim.o.columns / 5))
   local gap = string.rep(' ', math.max(1, width - fn.strdisplaywidth(pad .. item.name)))
   local count = n.sites and #n.sites or 0
-  local detail = item.note or (item.origin and fn.fnamemodify(item.file, ':h:~:.') or file:match('%.pyi$') and '聲明' or '')
+  local detail = item.note or (item.origin and fn.fnamemodify(item.file, ':h:~:.') or stub and '聲明' or '')
   if n.cycle then detail = '遞歸' elseif n.error then detail = '查詢失敗，可重試' end
   return {
     { prefix .. pad .. (item.origin and ' ' or '↳ ') .. arrow .. ' ', item.origin and 'DiagnosticOk' or 'Comment' },
@@ -247,7 +249,7 @@ function M.locations(n)
 end
 
 local function expand(tree, n, picker)
-  if n.cycle or n.loading then return end
+  if n.cycle or n.loading or n.indexing then return end
   if n.children then
     if #n.children == 0 then return end
     local target = n.expanded and n.children[1] or n
@@ -262,15 +264,64 @@ local function expand(tree, n, picker)
   end
   local function query()
     local method = tree.incoming and 'callHierarchy/incomingCalls' or 'callHierarchy/outgoingCalls'
-    local sent = n.client:request(method, { item = n.implementation or n.symbol }, function(err, result)
-      if err then return finish(nil) end
+    local function response(err, result)
+      if err then return finish(nil, err == 'cancelled') end
       finish(M.children(n, result or {}, tree.incoming))
       if not tree.incoming and n.client.name == 'pyright' then
         resolve_page(tree, n)
         prepare_builtins(tree, n)
+      elseif not tree.incoming and tree.runtime then
+        if not tree.picker or tree.picker.closed then tree.retry = true; return end
+        tree.runtime:populate(n.children, function(ok)
+          if not ok then tree.retry = true end
+          refresh(tree, n)
+        end)
       end
-    end, tree.buf)
+    end
+    if tree.lua_client then
+      return require('reading.runtime.lua_calls').query(n.client, tree.buf, n.symbol, tree.incoming, response,
+        function() return tree.picker and not tree.picker.closed and api.nvim_buf_is_valid(tree.buf) end)
+    end
+    local sent = n.client:request(method, { item = n.implementation or n.symbol }, response, tree.buf)
     if not sent then finish(nil) end
+  end
+  local function native_children(items)
+    local children, by_name = {}, {}
+    for i = 2, #items do
+      local call = items[i]
+      local child = by_name[call.name]
+      if not child then
+        child = { native = call, depth = n.depth + 1, parent = n, sites = {}, locations = {} }
+        if call.runtime then
+          local ancestor = n
+          while ancestor do
+            local parent = ancestor.native
+            if parent and parent.file == call.file and vim.deep_equal(parent.pos, call.pos) then child.cycle = true end
+            ancestor = ancestor.parent
+          end
+        else
+          child.children = {}
+        end
+        children[#children + 1], by_name[call.name] = child, child
+      end
+      table.insert(child.sites, call.line)
+      table.insert(child.locations, {
+        node = child, site = true, file = items[1].file, pos = { call.line, call.col },
+        text = call.text, line = call.code, end_pos = { call.line, call.col + #call.name },
+      })
+    end
+    finish(children)
+  end
+  if tree.runtime then
+    local function resolved_runtime()
+      if not tree.picker or tree.picker.closed then return finish(nil, true) end
+      if tree.incoming or not n.native then return query() end
+      local ok, calls = pcall(tree.runtime.calls, tree.runtime, n.native)
+      if ok then return native_children(calls) end
+      finish(nil)
+    end
+    if n.parent or n.native then return resolved_runtime() end
+    return tree.runtime:populate({ n }, resolved_runtime)
   end
   local function resolved()
     if not tree.source or n.implementation or not n.builtin or (tree.incoming and n.parent) then return query() end
@@ -283,21 +334,7 @@ local function expand(tree, n, picker)
       end
       if cancelled then return finish(nil, true) end
       if not items then return query() end
-      local children, by_name = {}, {}
-      for i = 2, #items do
-        local call = items[i]
-        local child = by_name[call.name]
-        if not child then
-          child = { native = call, depth = n.depth + 1, parent = n, children = {}, sites = {}, locations = {} }
-          children[#children + 1], by_name[call.name] = child, child
-        end
-        table.insert(child.sites, call.line)
-        table.insert(child.locations, {
-          node = child, site = true, file = items[1].file, pos = { call.line, call.col },
-          text = call.text, line = call.code, end_pos = { call.line, call.col + #call.name },
-        })
-      end
-      finish(children)
+      native_children(items)
     end, tree.incoming)
   end
   if tree.incoming then return resolved() end
@@ -365,10 +402,8 @@ local function show(tree, picker)
   end
 end
 
-local function open(buf, title, active, picker, incoming, source, interpreter)
-  vim.lsp.buf_request_all(buf, 'textDocument/prepareCallHierarchy', function(client)
-    return vim.lsp.util.make_position_params(0, client.offset_encoding)
-  end, function(results)
+local function open(buf, title, active, picker, incoming, source, interpreter, runtime, lua_client)
+  local function prepared(results)
     if not active() then return end
     local roots, keys = {}, { buf, api.nvim_buf_get_changedtick(buf), interpreter or '', source and source.version or '' }
     for id, response in pairs(results) do
@@ -389,16 +424,33 @@ local function open(buf, title, active, picker, incoming, source, interpreter)
     local key = table.concat(keys, '|')
     local kind = incoming and 'in' or 'out'
     local tree = last[kind]
-    if not tree or tree.key ~= key or vim.iter(tree.roots):any(function(n) return n.declined end) then
+    if not tree or tree.retry or tree.key ~= key or vim.iter(tree.roots):any(function(n) return n.declined end) then
       local root = vim.fs.root(buf, '.git') or vim.fs.dirname(api.nvim_buf_get_name(buf))
-      tree = { key = key, title = title, buf = buf, root = root, roots = roots, incoming = incoming, source = source }
+      tree = { key = key, title = title, buf = buf, root = root, roots = roots, incoming = incoming,
+        source = source, runtime = runtime, lua_client = lua_client }
       last[kind] = tree
     end
     show(tree, picker)
-  end)
+  end
+  if lua_client then return require('reading.runtime.lua_calls').prepare(lua_client, buf, prepared) end
+  vim.lsp.buf_request_all(buf, 'textDocument/prepareCallHierarchy', function(client)
+    return vim.lsp.util.make_position_params(0, client.offset_encoding)
+  end, prepared)
 end
 
 function M.open(buf, title, active, picker, incoming)
+  local adapters = { lua_ls = 'lua', clangd = 'libc', ts_ls = 'node' }
+  for _, client in ipairs(vim.lsp.get_clients({ bufnr = buf })) do
+    local kind = adapters[client.name]
+    if kind then
+      return require('reading.runtime').detect(buf, client, kind, function(rt)
+        if not active() then return end
+        local label = rt and title .. ' · ' .. rt.label or title
+        local fallback = kind == 'lua' and #vim.lsp.get_clients({ bufnr = buf, method = 'textDocument/prepareCallHierarchy' }) == 0
+        open(buf, label, active, picker, incoming, nil, rt and rt.env.key, rt, fallback and client or nil)
+      end)
+    end
+  end
   local client = vim.lsp.get_clients({ bufnr = buf, name = 'pyright' })[1]
   if not client then return open(buf, title, active, picker, incoming) end
   -- 每次重新打开都按源文件的环境解析，旧窗口及异步请求继续使用原来的索引。
