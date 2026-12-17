@@ -55,6 +55,16 @@ local function check()
     assert(fn.maparg(key, 'n', false, true).desc, key)
   end
   local col = place(base, 'total')
+  local function heading()
+    return api.nvim_eval_statusline(vim.wo.winbar, { use_winbar = true }).str
+  end
+  assert(heading():find('checkout'), heading())
+  keys(' rh')
+  place(base + 1, 'total')
+  assert(vim.wo.winbar == '')
+  keys(' rh')
+  place(base, 'total')
+  assert(heading():find('checkout'), heading())
   keys(' rn')
   wait('参数和类型', function()
     local s = hints()

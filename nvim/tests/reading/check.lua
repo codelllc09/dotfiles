@@ -220,7 +220,9 @@ local function check()
   keys(' rc')
   assert(#marks() == 0)
 
-  keys('58Gzt rh')
+  assert(vim.wo.winbar:find('ReadingScope'))
+  keys('58Gzt')
+  api.nvim_exec_autocmds('CursorMoved', { buffer = 0 })
   local function header()
     return api.nvim_eval_statusline(vim.wo.winbar, { use_winbar = true, highlights = true })
   end
@@ -237,7 +239,19 @@ local function check()
   assert(vim.trim(header().str) == 'Leaderboard  ›  report', header().str)
   vim.cmd.only()
   keys(' rh')
+  api.nvim_exec_autocmds('WinEnter', {})
   assert(vim.wo.winbar == '')
+  keys(' rh')
+  assert(header().str:find('report'))
+  vim.cmd('new ' .. dir .. '/notes.md')
+  assert(vim.bo.filetype == 'markdown')
+  assert(vim.wo.winbar == '')
+  vim.cmd.enew()
+  vim.wo[0][0].winbar = '自定义标题'
+  vim.bo.filetype = 'python'
+  assert(vim.wo.winbar == '自定义标题')
+  vim.cmd.close()
+  assert(header().str:find('report'))
 
   local label = '主线'
   Snacks = { input = function(_, cb) cb(label) end }

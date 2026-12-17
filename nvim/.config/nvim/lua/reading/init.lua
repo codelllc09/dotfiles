@@ -198,16 +198,25 @@ local function declaration(node)
   return { full = pos .. prefix .. label .. rest, short = label, width = width }
 end
 
+local documents = { markdown = true, text = true, tex = true, plaintex = true, typst = true }
+
 local function heading()
-  if vim.w.read_winbar == nil then return end
+  local wo, ft = vim.wo[0][0], vim.bo.filetype
+  local ours = vim.startswith(wo.winbar, '%#ReadingScopeLine#')
+  -- 分屏会继承 winbar。只清理自己画的标题，保留文档侧栏和插件的标题。
+  if wo.winbar ~= '' and not ours then return end
+  if vim.w.read_heading == false or vim.bo.buftype ~= '' or wo.previewwindow
+    or api.nvim_win_get_config(0).relative ~= '' or ft == 'bigfile'
+    or (vim.w.read_heading == nil and (ft == '' or documents[ft])) then
+    if ours then wo.winbar = '' end
+    return
+  end
   local parts, width = {}, 2
-  if vim.bo.buftype == '' then
-    for _, node in ipairs(M.scopes()) do
-      local part = declaration(node)
-      width = width + part.width + (#parts > 0 and 5 or 0)
-      table.insert(parts, 1, part)
-      if #parts == 2 then break end
-    end
+  for _, node in ipairs(M.scopes()) do
+    local part = declaration(node)
+    width = width + part.width + (#parts > 0 and 5 or 0)
+    table.insert(parts, 1, part)
+    if #parts == 2 then break end
   end
   local compact = width > api.nvim_win_get_width(0)
   local bar = span('Line', '  ') .. '%<'
@@ -217,17 +226,12 @@ local function heading()
     bar = bar .. (compact and part.short or part.full)
   end
   bar = bar .. '%='
-  if vim.wo[0][0].winbar ~= bar then vim.wo[0][0].winbar = bar end
+  if wo.winbar ~= bar then wo.winbar = bar end
 end
 
 local function toggle_heading()
-  if vim.w.read_winbar ~= nil then
-    vim.wo[0][0].winbar = vim.w.read_winbar
-    vim.w.read_winbar = nil
-  else
-    vim.w.read_winbar = vim.wo[0][0].winbar
-    heading()
-  end
+  vim.w.read_heading = not vim.startswith(vim.wo[0][0].winbar, '%#ReadingScopeLine#')
+  heading()
 end
 
 function M.setup()
@@ -239,7 +243,7 @@ function M.setup()
   local group = api.nvim_create_augroup('ReadingHeading', { clear = true })
   heading_colors()
   api.nvim_create_autocmd('ColorScheme', { group = group, callback = heading_colors })
-  api.nvim_create_autocmd({ 'CursorMoved', 'BufWinEnter', 'WinEnter', 'WinResized' }, {
+  api.nvim_create_autocmd({ 'CursorMoved', 'BufWinEnter', 'FileType', 'WinEnter', 'WinResized' }, {
     group = group,
     callback = heading,
   })

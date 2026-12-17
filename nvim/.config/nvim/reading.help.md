@@ -43,7 +43,7 @@ nvim '+call cursor(23, 9)' ~/dotfiles/nvim/tests/reading/profile.py
 2. 在同一个列表输入 `len`，按 `Tab`。第 71 行的两个 `len` 分列在 29、44 列。按两次 `Ctrl+j` 选中后者，回车进入，`Ctrl+o` 回到 `report`。
 3. 输入 `84G0f.l` 定位 `statistics.mean`。按 `rk` 看中文文档，`o` 切换原文，`p` 固定到右侧。用 `Ctrl+w l` 进入右窗，按 `q` 关闭。
 4. 输入 `31G0fezt` 停在 `entries`。亮蓝底是读，琥珀底加粗是写，淡紫底表示读写未区分。按 `rf`，用 `Tab` 分别看声明、读、写。
-5. 输入 `5G`，按 `rt` 翻译注释，`rr` 重译，`rc` 清除。输入 `58Gzt` 再按 `rh`，顶部显示 `Leaderboard › report` 及可容纳的签名。
+5. 输入 `5G`，按 `rt` 翻译注释，`rr` 重译，`rc` 清除。输入 `58Gzt`，顶部显示 `Leaderboard › report` 及可容纳的签名。
 
 ## 导航
 
@@ -56,7 +56,7 @@ nvim '+call cursor(23, 9)' ~/dotfiles/nvim/tests/reading/profile.py
 | `rn` | 按文件开关行内提示。Lua、TS、C 用语言服务原生提示，Python 用 Pyright 的签名和类型。C 示例已声明类型，仅补参数名 |
 | `rl` | 开关读写高亮。默认停留 300 毫秒触发，仅使用已连接的语言服务 |
 | `rs` / `rw` | 文件大纲 / 输入名称搜索全项目符号，例如 `get_cached` |
-| `rh` | 开关当前窗口只读的顶部函数名 |
+| `rh` | 开关当前窗口的顶部函数名，代码窗口默认开启 |
 | `rm` / `rb` | 新建、编辑书签 / 浏览项目书签 |
 | `rj` | 按文件、函数或附近代码搜索阅读停留点和跳转记录 |
 
