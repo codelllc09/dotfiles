@@ -7,12 +7,12 @@ Neovim 的编辑、Git 和文档预览都在 [init.lua](.config/nvim/init.lua) �
 任一桌面模式的 `./install.sh` 都会部署 Neovim。若使用默认 XDG 路径，也可从仓库根目录用 GNU Stow 单独部署，跳过包说明与测试文档：
 
 ```bash
-stow --no-folding --ignore='^(README\.md|tests)$' -t "$HOME" nvim
+stow --no-folding --ignore='^(README\.md|TODOLIST\.md|tests)$' -t "$HOME" nvim
 ```
 
 ## 代码阅读
 
-在本目录运行 `nvim +6 tests/reading/profile.py`。按 **空格 r** 看菜单，`t` 翻译注释，`d` 预览定义，`m` 添加书签。[试读指南](.config/nvim/reading.help.md)
+运行 `nvim '+call cursor(23, 9)' ~/dotfiles/nvim/tests/reading/profile.py`。按 **空格 r** 看菜单，`o` 看调用树，`k` 查中文文档，`m` 添加书签。[试读指南](.config/nvim/reading.help.md) · [阅读进度](TODOLIST.md)
 
 ## 文档预览
 

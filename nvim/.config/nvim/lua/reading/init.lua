@@ -1,4 +1,4 @@
--- 阅读功能只在按键时启动。预览由 Snacks 接管，Esc 一次返回原处。
+-- 阅读导航按键触发，停留时仅使用已连接的语言服务。
 local M = {}
 local api, fn = vim.api, vim.fn
 
@@ -6,18 +6,9 @@ local function picker(source, title, options)
   local opts = options or {}
   opts.title = title
   opts.auto_confirm = false
-  opts.win = { input = { keys = { ['<Esc>'] = { 'cancel', mode = { 'n', 'i' } } } } }
-  if source == 'lsp_definitions' then
-    -- 从远离光标的一侧展开。单个结果也先看，回车才跳。
-    local top = fn.screenrow() > vim.o.lines / 2
-    opts.layout = { layout = {
-      box = 'vertical', backdrop = false, width = 0, height = 0.46,
-      row = top and 0 or -1, border = top and 'bottom' or 'top',
-      { win = 'input', height = 1, border = 'none' },
-      { win = 'list', height = 1, border = 'none' },
-      { win = 'preview', title = ' {preview}   ↵ 进入 · Esc 返回 ', border = 'top' },
-    } }
-  end
+  opts.win = vim.tbl_deep_extend('force', opts.win or {}, {
+    input = { keys = { ['<Esc>'] = { 'cancel', mode = { 'n', 'i' } } } },
+  })
   return Snacks.picker.pick(source, opts)
 end
 
@@ -69,6 +60,10 @@ local request = 0
 local function navigate(source, title, method)
   local buf, win = api.nvim_get_current_buf(), api.nvim_get_current_win()
   local pos = api.nvim_win_get_cursor(win)
+  if method == 'prepareCallHierarchy' then
+    local symbol = fn.expand('<cword>')
+    if symbol ~= '' then title = title .. ': ' .. symbol end
+  end
   if vim.bo[buf].buftype ~= '' or vim.bo[buf].filetype == 'bigfile' then
     return vim.notify('请在普通代码文件中查阅')
   end
@@ -76,10 +71,24 @@ local function navigate(source, title, method)
   local token = request
   local client = vim.lsp.get_clients({ bufnr = buf, _uninitialized = true })[1]
   local id = client and client.id or start_server(buf)
+  local tick = api.nvim_buf_get_changedtick(buf)
+  local function active()
+    return request == token and api.nvim_get_current_win() == win and api.nvim_get_current_buf() == buf
+      and api.nvim_buf_get_changedtick(buf) == tick and vim.deep_equal(pos, api.nvim_win_get_cursor(win)) and fn.mode() == 'n'
+  end
   local function open(remaining)
-    if request ~= token or api.nvim_get_current_win() ~= win or api.nvim_get_current_buf() ~= buf
-      or not vim.deep_equal(pos, api.nvim_win_get_cursor(win)) or fn.mode() ~= 'n' then return end
-    if #vim.lsp.get_clients({ bufnr = buf, method = 'textDocument/' .. method }) > 0 then
+    if not active() then return end
+    local clients = vim.lsp.get_clients({ bufnr = buf, method = method:find('/') and method or 'textDocument/' .. method })
+    if #clients > 0 then
+      if method == 'prepareCallHierarchy' then
+        return require('reading.outgoing').open(buf, title, active, picker, source == 'lsp_incoming_calls')
+      elseif method == 'references' then
+        return require('reading.references').open(buf, clients, active, picker)
+      elseif method == 'hover' then
+        return require('reading.docs').open(buf, clients[1], active)
+      elseif method == 'workspace/symbol' then
+        return picker(source, title, { live = true })
+      end
       return picker(source, title)
     end
     local starting = id and vim.lsp.get_client_by_id(id)
@@ -88,6 +97,8 @@ local function navigate(source, title, method)
       return vim.defer_fn(function() open(remaining - 1) end, 80)
     end
     if source == 'lsp_symbols' then return picker('treesitter', '文件大纲 · 语法树') end
+    if method == 'workspace/symbol' then return vim.notify('当前语言服务不支持项目符号搜索，可用空格 g 搜索文本') end
+    if method == 'hover' then return vim.notify('当前语言服务未提供快速文档') end
     if fn.expand('<cword>') == '' then return vim.notify('请把光标移到标识符上') end
     local root = project_dir(buf, { '.git' })
     picker('grep_word', '无语言支持 · 搜索同名文本', {
@@ -98,10 +109,10 @@ local function navigate(source, title, method)
   return open(100)
 end
 
--- 取光标所在的函数、方法和类型，内层在前。仅在按键或开启标题时遍历父节点。
-function M.scopes()
+-- 从语法节点向外找函数、方法和类型，内层在前。
+function M.scopes(opts)
   local result = {}
-  local ok, node = pcall(vim.treesitter.get_node)
+  local ok, node = pcall(vim.treesitter.get_node, opts)
   if not ok then return result end
   while node do
     local kind = node:type()
@@ -116,18 +127,82 @@ function M.scopes()
   return result
 end
 
+local function heading_colors()
+  local dark = vim.o.background == 'dark'
+  local function color(name, night, day, bold)
+    api.nvim_set_hl(0, 'ReadingScope' .. name, {
+      bg = dark and '#232938' or '#e9eff8', fg = dark and night or day, bold = bold,
+    })
+  end
+  color('Line', '#97a8c5', '#506584')
+  color('Keyword', '#c8afff', '#7136a8')
+  color('Type', '#f6d18a', '#86530b', true)
+  color('Function', '#72e2ee', '#006877', true)
+  color('Signature', '#d4dded', '#303f5b')
+end
+
+local function span(group, text)
+  return '%#ReadingScope' .. group .. '#' .. text:gsub('%%', '%%%%')
+end
+
+function M.declaration_name(node)
+  local name = node:field('name')[1]
+  if name then return name end
+  -- JS 箭头函数的名字在外层赋值处，C 的标识符在多层 declarator 内。
+  if node:type() == 'arrow_function' or node:type() == 'function_expression' then
+    local parent = node:parent()
+    return parent and parent:field('name')[1]
+  end
+  local decl = node:field('declarator')[1]
+  while decl do
+    local inner = decl:field('declarator')[1]
+    if not inner then return decl end
+    decl = inner
+  end
+end
+
+-- 按语法树给出的字节范围拆分声明，窄窗口优先保留名字。
+local function declaration(node)
+  local row = node:start()
+  local line = fn.getline(row + 1)
+  local number = (row + 1) .. '  '
+  local width = #number + fn.strdisplaywidth(vim.trim(line))
+  local pos = span('Line', number)
+  local kind = node:type()
+  local group = (kind:match('^class') or kind == 'struct_item') and 'Type' or 'Function'
+  local name = M.declaration_name(node)
+  local first, col, last, stop
+  if name then first, col, last, stop = name:range() end
+  if first ~= row or last ~= row then
+    local text = span(group, vim.trim(line))
+    return { full = pos .. text, short = text, width = width }
+  end
+  local label = span(group, line:sub(col + 1, stop))
+  local prefix = span('Keyword', line:sub(1, col):gsub('^%s+', ''))
+  local rest = span('Signature', line:sub(stop + 1):gsub('%s+$', ''))
+  return { full = pos .. prefix .. label .. rest, short = label, width = width }
+end
+
 local function heading()
   if vim.w.read_winbar == nil then return end
-  local parts = {}
+  local parts, width = {}, 2
   if vim.bo.buftype == '' then
     for _, node in ipairs(M.scopes()) do
-      local row = node:start() + 1
-      table.insert(parts, 1, ('%d  %s'):format(row, vim.trim(fn.getline(row))))
+      local part = declaration(node)
+      width = width + part.width + (#parts > 0 and 5 or 0)
+      table.insert(parts, 1, part)
       if #parts == 2 then break end
     end
   end
-  local text = #parts > 0 and table.concat(parts, '   ›   ') or fn.expand('%:t')
-  vim.wo[0][0].winbar = ' %<' .. text:gsub('%%', '%%%%')
+  local compact = width > api.nvim_win_get_width(0)
+  local bar = span('Line', '  ') .. '%<'
+  if #parts == 0 then bar = bar .. span('Signature', fn.expand('%:t')) end
+  for i, part in ipairs(parts) do
+    if i > 1 then bar = bar .. span('Line', '  ›  ') end
+    bar = bar .. (compact and part.short or part.full)
+  end
+  bar = bar .. '%='
+  if vim.wo[0][0].winbar ~= bar then vim.wo[0][0].winbar = bar end
 end
 
 local function toggle_heading()
@@ -142,8 +217,15 @@ end
 
 function M.setup()
   local bookmarks = require('reading.bookmarks')
-  api.nvim_create_autocmd({ 'CursorMoved', 'BufWinEnter', 'WinEnter' }, {
-    group = api.nvim_create_augroup('ReadingHeading', { clear = true }),
+  local history = require('reading.history')
+  local highlights = require('reading.highlights')
+  history.setup()
+  highlights.setup()
+  local group = api.nvim_create_augroup('ReadingHeading', { clear = true })
+  heading_colors()
+  api.nvim_create_autocmd('ColorScheme', { group = group, callback = heading_colors })
+  api.nvim_create_autocmd({ 'CursorMoved', 'BufWinEnter', 'WinEnter', 'WinResized' }, {
+    group = group,
     callback = heading,
   })
   local function map(key, desc, action, visual)
@@ -152,18 +234,21 @@ function M.setup()
   local function lookup(key, title, source, method)
     map(key, title, function() navigate(source, title, method) end)
   end
-  lookup('d', '预览定义', 'lsp_definitions', 'definition')
   lookup('f', '查找引用', 'lsp_references', 'references')
   lookup('s', '文件大纲', 'lsp_symbols', 'documentSymbol')
+  lookup('w', '项目符号', 'lsp_workspace_symbols', 'workspace/symbol')
+  lookup('k', '中文快速文档', 'documentation', 'hover')
   lookup('i', '谁调用它', 'lsp_incoming_calls', 'prepareCallHierarchy')
   lookup('o', '它调用谁', 'lsp_outgoing_calls', 'prepareCallHierarchy')
-  map('j', '跳转历史', function() picker('jumps', '跳转历史') end)
+  map('l', '切换读写高亮', highlights.toggle)
+  map('j', '阅读与跳转历史', function() history.list(picker) end)
   map('h', '切换顶部函数名', toggle_heading)
   map('m', '添加或编辑书签', bookmarks.edit)
   map('b', '项目书签', function() bookmarks.list(picker) end)
   map('t', '翻译注释或选区', function() require('reading.notes').show('translate') end, true)
   map('v', '翻译本屏注释', function() require('reading.notes').show('screen') end)
   map('e', '解释函数或选区', function() require('reading.notes').show('explain') end, true)
+  map('r', '重做这条翻译或解释', function() require('reading.notes').show('redo') end)
   map('c', '清除本页译注并停止请求', function() require('reading.notes').clear(0) end)
 end
 

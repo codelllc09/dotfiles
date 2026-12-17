@@ -1,0 +1,135 @@
+local M = {}
+local ui = require('reading.ui')
+local fn = vim.fn
+
+local function key(uri, range)
+  return table.concat({ uri, range.start.line, range.start.character }, ':')
+end
+
+function M.category(path, root)
+  if not ui.inside(path, root) then return '外部' end
+  local rel = path:sub(#root + 1):lower()
+  local name = fn.fnamemodify(rel, ':t')
+  if rel:match('/tests?/') or rel:find('/__tests__/', 1, true) or name:match('^test_')
+    or name:match('_test%.') or name:match('%.spec%.') or name:match('%.test%.') then return '测试' end
+  return '项目'
+end
+
+local function show(picker, symbol, items)
+  local group, usage = '全部', '全部'
+  local function title()
+    return ('引用 · %s  |  %s · %s'):format(symbol, group, usage)
+  end
+  local function accepts(item, category, role)
+    return (category == '全部' or category == item.category)
+      and (role == '全部' or role == item.role or role == item.access)
+  end
+  local function cycle(p, categories)
+    local options = categories and { '全部', '项目', '测试', '外部' } or { '全部', '声明', '读', '写', '引用' }
+    local current = categories and group or usage
+    for i, option in ipairs(options) do
+      if option == current then
+        for step = 1, #options do
+          local value = options[(i - 1 + step) % #options + 1]
+          local g, r = categories and value or group, categories and usage or value
+          if vim.iter(items):any(function(item) return accepts(item, g, r) end) then
+            group, usage = g, r
+            p.title = title()
+            ui.refresh(p)
+            return
+          end
+        end
+      end
+    end
+  end
+  picker(nil, title(), {
+    preview = ui.preview,
+    finder = function() return vim.tbl_filter(function(item) return accepts(item, group, usage) end, items) end,
+    format = function(item)
+      local color = ({ ['读'] = 'DiagnosticInfo', ['写'] = 'DiagnosticWarn', ['声明'] = 'DiagnosticOk' })[item.role]
+      local label = item.role == '声明' and item.access and ('声明·' .. item.access) or item.role
+      return { { item.category .. '  ', 'Comment' },
+        { label .. string.rep(' ', 9 - fn.strdisplaywidth(label)), color or 'Identifier' },
+        { fn.fnamemodify(item.file, ':t') .. ':' .. item.pos[1] .. '  ', 'Directory' },
+        { vim.trim(item.line), 'Normal' } }
+    end,
+    win = ui.keys({ ['<Tab>'] = 'role', ['<c-g>'] = 'scope' }),
+    actions = { role = function(p) cycle(p, false) end, scope = function(p) cycle(p, true) end },
+    jump = { tagstack = true }, layout = ui.layout('Tab 用途  ·  Ctrl+g 来源  ·  ↵ 进入'),
+  })
+end
+
+-- references 没有读写类型。按 URI 和精确位置合并 definition 与 documentHighlight；
+-- 未提供语义信息的结果保留为“引用”，不从运算符或变量名猜测。
+function M.open(buf, clients, active, picker)
+  local symbol = fn.expand('<cword>')
+  local root = vim.fs.root(buf, '.git') or clients[1].root_dir or vim.fs.dirname(vim.api.nvim_buf_get_name(buf))
+  local pending, result, seen = 1, {}, {}
+  local function finish()
+    pending = pending - 1
+    if pending ~= 0 or not active() then return end
+    if #result == 0 then return vim.notify('没有找到引用') end
+    show(picker, symbol, result)
+  end
+  for _, client in ipairs(clients) do
+    local position = vim.lsp.util.make_position_params(0, client.offset_encoding)
+    local definitions, access, refs, waiting = {}, {}, {}, 1
+    local function complete()
+      waiting = waiting - 1
+      if waiting ~= 0 or not active() then return end
+      for _, loc in ipairs(vim.lsp.util.locations_to_items(refs, client.offset_encoding)) do
+        local id = key(loc.user_data.uri, loc.user_data.range)
+        if not seen[id] then
+          seen[id] = true
+          local category = M.category(loc.filename, root)
+          local role = definitions[id] and '声明' or access[id] or '引用'
+          result[#result + 1] = {
+            text = table.concat({ category, role, loc.filename, loc.text }, ' '), line = loc.text,
+            file = loc.filename, pos = { loc.lnum, loc.col - 1 }, end_pos = { loc.end_lnum, loc.end_col - 1 },
+            role = role, access = access[id], category = category,
+          }
+        end
+      end
+      finish()
+    end
+    local function request(method, params, receive)
+      if not client:supports_method(method, buf) then return end
+      waiting = waiting + 1
+      local ok = client:request(method, params, function(err, rows)
+        if not active() then return end
+        if not err and type(rows) == 'table' then receive(rows) end
+        complete()
+      end, buf)
+      if not ok then complete() end
+    end
+    pending = pending + 1
+    request('textDocument/definition', position, function(defs)
+      for _, loc in ipairs(vim.islist(defs) and defs or { defs }) do
+        definitions[key(loc.uri or loc.targetUri, loc.range or loc.targetSelectionRange)] = true
+      end
+    end)
+    request('textDocument/references', vim.tbl_extend('force', position, {
+      context = { includeDeclaration = true },
+    }), function(rows)
+      refs = rows
+      local files, count = {}, 0
+      for _, ref in ipairs(refs) do
+        -- 限制跨文件查询，始终优先分析当前文件。
+        if not files[ref.uri] and (count < 10 or ref.uri == position.textDocument.uri) then
+          files[ref.uri], count = true, count + 1
+          request('textDocument/documentHighlight', {
+            textDocument = { uri = ref.uri }, position = ref.range.start,
+          }, function(marks)
+            for _, mark in ipairs(marks) do
+              access[key(ref.uri, mark.range)] = ({ [2] = '读', [3] = '写' })[mark.kind]
+            end
+          end)
+        end
+      end
+    end)
+    complete()
+  end
+  finish()
+end
+
+return M

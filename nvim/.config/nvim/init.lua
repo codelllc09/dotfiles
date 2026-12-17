@@ -3,7 +3,7 @@
 --   core        基础选项、文件自动重读、输入法
 --   documents   CSV、Markdown、Typst、LaTeX、Snacks、PDF 文本阅读
 --   editing     多光标、mini.nvim、快捷键提示、文件和文本导航
---   reading     定义预览、项目书签、中文对照
+--   reading     调用关系、项目书签、中文对照
 --   git         Neogit、状态页缩进、Gitsigns
 --   sidekick    终端 Agent 与上下文
 --   pi-ide      给 pi 提供编辑器上下文
@@ -815,9 +815,15 @@ require('mini.jump2d').setup({
 -- ### @which-key 快捷键提示
 -- 按下 Space 等前缀键后，显示当前实际生效的后续键与中文说明
 vim.pack.add({ 'https://github.com/folke/which-key.nvim' })
+local function reading_menu()
+  local mode = vim.fn.mode() == 'n' and 'n' or 'x'
+  vim.cmd('WhichKey ' .. mode .. ' <Leader>r')
+end
 require('which-key').setup({
   preset = 'classic',
   delay = 300,
+  -- 兜底键只负责打开菜单，不能把阅读分组本身当作可执行的子项。
+  filter = function(mapping) return mapping.callback ~= reading_menu end,
   spec = {
     { '<Leader>a', group = 'Sidekick', mode = { 'n', 'x' } },
     { '<Leader>r', group = '阅读', mode = { 'n', 'x' } },
@@ -837,6 +843,9 @@ vim.keymap.set('n', '<Leader>g', function() MiniPick.builtin.grep_live() end, { 
 
 -- ## @reading 代码阅读
 require('reading').setup()
+
+-- 首屏和重读文件时，which-key 的缓冲区触发键可能还在重建。
+vim.keymap.set({ 'n', 'x' }, '<Leader>r', reading_menu, { nowait = true, desc = '打开阅读菜单' })
 
 -- ### @terminal Snacks 终端
 local function focus_terminal()
