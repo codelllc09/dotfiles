@@ -2,6 +2,7 @@
 local M = {}
 local api = vim.api
 local enabled, generation, shown, timer, cancel = true, 0
+local cached, jump_id = nil, 0
 
 local function colors()
   local dark = vim.o.background == 'dark'
@@ -21,12 +22,35 @@ local function clear()
   shown = nil
 end
 
--- GitSigns 用 line_hl_group 画整行背景，会盖过普通 extmark 的底色。
--- 只在当前窗口叠加匹配，按语义合并位置，移动时只删除自己的匹配。
-function M.render(win, marks, encoding)
-  local buf = api.nvim_win_get_buf(win)
-  local groups = { [2] = 'ReadingRead', [3] = 'ReadingWrite' }
-  local positions = {}
+-- ts_ls 有时把赋值也报为读，clangd 常把初始化报成普通文本。
+-- 只补全确切的赋值目标，不把 obj.field = ... 的 obj 算作写入。
+function M.access(buf, mark, encoding)
+  if not buf or not api.nvim_buf_is_loaded(buf) or mark.kind == 3 then return mark.kind end
+  local ft = vim.bo[buf].filetype
+  if not (ft:match('^typescript') or ft:match('^javascript') or ft == 'c' or ft == 'cpp') then return mark.kind end
+  local start = mark.range.start
+  local line = api.nvim_buf_get_lines(buf, start.line, start.line + 1, false)[1]
+  if not line then return mark.kind end
+  local col = vim.str_byteindex(line, encoding, start.character, false)
+  local ok, node = pcall(vim.treesitter.get_node, { bufnr = buf, pos = { start.line, col } })
+  if not ok or not node then return mark.kind end
+  local parent = node:parent()
+  if parent and (parent:type() == 'member_expression' or parent:type() == 'field_expression')
+    and (parent:field('property')[1] == node or parent:field('field')[1] == node) then
+    node, parent = parent, parent:parent()
+  end
+  if not parent then return mark.kind end
+  local kind = parent:type()
+  if (kind == 'variable_declarator' and parent:field('name')[1] == node and parent:field('value')[1])
+    or (kind == 'init_declarator' and parent:field('declarator')[1] == node)
+    or ((kind == 'assignment_expression' or kind == 'augmented_assignment_expression') and parent:field('left')[1] == node)
+    or kind == 'update_expression' then return 3 end
+  return mark.kind
+end
+
+-- 统一转成 Neovim 行号和字节列，移动和着色共用同一份语义范围。
+local function ranges(buf, marks, encoding)
+  local rows = {}
   for _, mark in ipairs(marks) do
     local start, stop = mark.range.start, mark.range['end']
     if start.line == stop.line then
@@ -35,18 +59,82 @@ function M.render(win, marks, encoding)
         local col = vim.str_byteindex(line, encoding, start.character, false)
         local last = vim.str_byteindex(line, encoding, stop.character, false)
         if last > col then
-          local group = groups[mark.kind] or 'ReadingUse'
-          positions[group] = positions[group] or {}
-          table.insert(positions[group], { start.line + 1, col + 1, last - col })
+          rows[#rows + 1] = { row = start.line + 1, col = col, stop = last, kind = M.access(buf, mark, encoding) }
         end
       end
     end
+  end
+  table.sort(rows, function(a, b) return a.row < b.row or (a.row == b.row and a.col < b.col) end)
+  cached = { buf = buf, tick = api.nvim_buf_get_changedtick(buf), rows = rows }
+  return rows
+end
+
+local function lookup(buf, pos)
+  if cached and cached.buf == buf and cached.tick == api.nvim_buf_get_changedtick(buf) then
+    for _, m in ipairs(cached.rows) do
+      if m.row == pos[1] and pos[2] >= m.col and pos[2] < m.stop then return cached.rows end
+    end
+  end
+end
+
+-- GitSigns 的整行背景会盖过普通 extmark。只在当前窗口叠加匹配。
+local function paint(win, rows)
+  local groups = { [2] = 'ReadingRead', [3] = 'ReadingWrite' }
+  local positions = {}
+  for _, m in ipairs(rows) do
+    local group = groups[m.kind] or 'ReadingUse'
+    positions[group] = positions[group] or {}
+    table.insert(positions[group], { m.row, m.col + 1, m.stop - m.col })
   end
   shown = { win = win, ids = {} }
   for group, ranges in pairs(positions) do
     local id = vim.fn.matchaddpos(group, ranges, 5, -1, { window = win })
     if id > 0 then table.insert(shown.ids, id) end
   end
+end
+
+function M.render(win, marks, encoding)
+  paint(win, ranges(api.nvim_win_get_buf(win), marks, encoding))
+end
+
+function M.jump(step, writes, times)
+  local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
+  local pos, count = api.nvim_win_get_cursor(win), times or vim.v.count1
+  local tick = api.nvim_buf_get_changedtick(buf)
+  jump_id = jump_id + 1
+  local token = jump_id
+  local function go(rows)
+    local targets, before = {}, 0
+    for _, m in ipairs(rows) do
+      if not writes or m.kind == 3 then
+        targets[#targets + 1] = m
+        if m.row < pos[1] or (m.row == pos[1] and m.stop <= pos[2]) then before = before + 1
+        elseif step > 0 and m.row == pos[1] and m.col <= pos[2] then before = before + 1 end
+      end
+    end
+    if #targets == 0 then return vim.notify(writes and '语言服务未标出写入位置' or '当前文件没有引用') end
+    local at = step > 0 and before + count or before + 1 - count
+    local dest = targets[(at - 1) % #targets + 1]
+    if dest.row == pos[1] and dest.col <= pos[2] and pos[2] < dest.stop then
+      if #targets == 1 then vim.notify(writes and '这里是唯一写入点' or '这里是唯一引用') end
+      return
+    end
+    vim.cmd("normal! m'")
+    api.nvim_win_set_cursor(win, { dest.row, dest.col })
+    vim.cmd('normal! zv')
+  end
+  local saved = lookup(buf, pos)
+  if saved then return go(saved) end
+  local client = vim.lsp.get_clients({ bufnr = buf, method = 'textDocument/documentHighlight' })[1]
+  if not client then return vim.notify('当前文件没有可用的语义高亮，试试空格 rf') end
+  local params = vim.lsp.util.make_position_params(win, client.offset_encoding)
+  client:request('textDocument/documentHighlight', params, function(err, marks)
+    if token ~= jump_id or api.nvim_get_current_win() ~= win or api.nvim_get_current_buf() ~= buf
+      or vim.fn.mode() ~= 'n' or api.nvim_buf_get_changedtick(buf) ~= tick
+      or not vim.deep_equal(pos, api.nvim_win_get_cursor(win)) then return end
+    if err then return vim.notify('无法获取当前符号的引用') end
+    go(ranges(buf, marks or {}, client.offset_encoding))
+  end, buf)
 end
 
 local function moved()
@@ -60,7 +148,10 @@ local function moved()
   end
   timer = vim.defer_fn(function()
     if not valid() then return end
-    local col = api.nvim_win_get_cursor(win)[2]
+    local pos = api.nvim_win_get_cursor(win)
+    local saved = lookup(buf, pos)
+    if saved then return paint(win, saved) end
+    local col = pos[2]
     if vim.fn.match(api.nvim_get_current_line():sub(col + 1), [[^\k]]) < 0 then return end
     local client = vim.lsp.get_clients({ bufnr = buf, method = 'textDocument/documentHighlight' })[1]
     if not client then return end
@@ -80,7 +171,7 @@ function M.toggle()
   vim.notify(enabled and '读写高亮已开启' or '读写高亮已关闭')
 end
 
-function M.setup()
+function M.setup(navigate)
   local group = api.nvim_create_augroup('ReadingHighlights', { clear = true })
   colors()
   api.nvim_create_autocmd('ColorScheme', { group = group, callback = colors })
@@ -91,6 +182,23 @@ function M.setup()
   })
   api.nvim_create_autocmd({ 'BufLeave', 'WinLeave', 'InsertEnter', 'TextChanged', 'VimLeavePre' },
     { group = group, callback = clear })
+  api.nvim_create_autocmd({ 'BufUnload', 'LspDetach' }, { group = group, callback = function(ev)
+    if cached and cached.buf == ev.buf then cached = nil end
+  end })
+  for _, direction in ipairs({ { ']', 1, '下一' }, { '[', -1, '上一' } }) do
+    for _, suffix in ipairs({ 'r', 'R' }) do
+      local key = direction[1] .. suffix
+      local writes = suffix == 'R'
+      if vim.fn.maparg(key, 'n') == '' then
+        vim.keymap.set('n', key, function()
+          local step, count = direction[2], vim.v.count1
+          if not navigate then return M.jump(step, writes) end
+          navigate(function() M.jump(step, writes, count) end, '引用跳转', 'documentHighlight')
+        end,
+          { desc = direction[3] .. (writes and '处写入' or '处引用') })
+      end
+    end
+  end
 end
 
 return M

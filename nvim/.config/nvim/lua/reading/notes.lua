@@ -218,7 +218,7 @@ local function ask(buf, blocks, previous, on_answers)
   if ok then task.job = job else done({ code = 1 }) end
 end
 
-function M.translate_docs(buf, texts, ready)
+function M.translate_docs(buf, texts, ready, cache_only)
   local saved, missing = {}, {}
   for _, text in ipairs(texts) do
     local block = { text = text, key = fn.sha256('t' .. text) }
@@ -226,7 +226,7 @@ function M.translate_docs(buf, texts, ready)
     if not saved[text] then missing[#missing + 1] = block end
   end
   if next(saved) then ready(saved) end
-  if #missing == 0 then return end
+  if cache_only or #missing == 0 then return end
   if pending then return vim.notify('译注请求进行中，文档暂时显示原文') end
   ask(buf, missing, nil, function(answers, index)
     for _, block in ipairs(missing) do saved[block.text] = answers[index[block.key]] end

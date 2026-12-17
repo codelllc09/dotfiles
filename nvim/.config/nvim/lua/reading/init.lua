@@ -34,12 +34,18 @@ local function start_server(buf)
     markers = { '.luarc.json', '.luarc.jsonc', 'init.lua', '.git' }
     config = {
       name = 'lua_ls', cmd = { 'lua-language-server', '--logpath=' .. cache, '--metapath=' .. cache .. '/meta' },
-      settings = { Lua = { workspace = { checkThirdParty = 'Disable' }, runtime = { version = 'LuaJIT' } } },
+      settings = { Lua = { workspace = { checkThirdParty = 'Disable' }, runtime = { version = 'LuaJIT' },
+        hint = { enable = true, setType = true, paramName = 'All', arrayIndex = 'Disable' } } },
     }
   elseif vim.tbl_contains({ 'typescript', 'typescriptreact', 'javascript', 'javascriptreact' }, ft) then
     fallback = 'node/node_modules/.bin/typescript-language-server'
     markers = { 'tsconfig.json', 'jsconfig.json', 'package.json', '.git' }
-    config = { name = 'ts_ls', cmd = { 'typescript-language-server', '--stdio' } }
+    config = { name = 'ts_ls', cmd = { 'typescript-language-server', '--stdio' },
+      init_options = { preferences = {
+        includeInlayParameterNameHints = 'all', includeInlayVariableTypeHints = true,
+        includeInlayFunctionLikeReturnTypeHints = true, includeInlayFunctionParameterTypeHints = true,
+      } },
+    }
   elseif ft == 'c' or ft == 'cpp' then
     markers = { 'compile_commands.json', 'compile_flags.txt', '.clangd', '.git' }
     config = { name = 'clangd', cmd = { 'clangd', '-j=1', '--background-index=0' } }
@@ -72,20 +78,28 @@ local function navigate(source, title, method)
   local client = vim.lsp.get_clients({ bufnr = buf, _uninitialized = true })[1]
   local id = client and client.id or start_server(buf)
   local tick = api.nvim_buf_get_changedtick(buf)
+  -- 冷启动期间允许继续读代码。开关属于文件或窗口，查询结果才需要锁定原光标。
+  local toggle = source == 'follow' or method == 'inlayHint'
   local function active()
     return request == token and api.nvim_get_current_win() == win and api.nvim_get_current_buf() == buf
-      and api.nvim_buf_get_changedtick(buf) == tick and vim.deep_equal(pos, api.nvim_win_get_cursor(win)) and fn.mode() == 'n'
+      and fn.mode() == 'n' and (toggle or
+        (api.nvim_buf_get_changedtick(buf) == tick and vim.deep_equal(pos, api.nvim_win_get_cursor(win))))
   end
   local function open(remaining)
     if not active() then return end
     local clients = vim.lsp.get_clients({ bufnr = buf, method = method:find('/') and method or 'textDocument/' .. method })
+    if method == 'inlayHint' and #clients == 0 and vim.bo[buf].filetype == 'python' then
+      clients = vim.lsp.get_clients({ bufnr = buf, method = 'textDocument/signatureHelp' })
+    end
     if #clients > 0 then
-      if method == 'prepareCallHierarchy' then
+      if type(source) == 'function' then
+        return source(buf, clients[1])
+      elseif method == 'prepareCallHierarchy' then
         return require('reading.outgoing').open(buf, title, active, picker, source == 'lsp_incoming_calls')
       elseif method == 'references' then
         return require('reading.references').open(buf, clients, active, picker)
       elseif method == 'hover' then
-        return require('reading.docs').open(buf, clients[1], active)
+        return require('reading.docs').open(buf, clients[1], active, source == 'follow')
       elseif method == 'workspace/symbol' then
         return picker(source, title, { live = true })
       end
@@ -96,6 +110,7 @@ local function navigate(source, title, method)
       if remaining == 100 then vim.notify('正在启动 ' .. starting.name .. '…') end
       return vim.defer_fn(function() open(remaining - 1) end, 80)
     end
+    if type(source) == 'function' then return vim.notify('当前语言服务不支持' .. title) end
     if source == 'lsp_symbols' then return picker('treesitter', '文件大纲 · 语法树') end
     if method == 'workspace/symbol' then return vim.notify('当前语言服务不支持项目符号搜索，可用空格 g 搜索文本') end
     if method == 'hover' then return vim.notify('当前语言服务未提供快速文档') end
@@ -220,7 +235,7 @@ function M.setup()
   local history = require('reading.history')
   local highlights = require('reading.highlights')
   history.setup()
-  highlights.setup()
+  highlights.setup(navigate)
   local group = api.nvim_create_augroup('ReadingHeading', { clear = true })
   heading_colors()
   api.nvim_create_autocmd('ColorScheme', { group = group, callback = heading_colors })
@@ -238,9 +253,17 @@ function M.setup()
   lookup('s', '文件大纲', 'lsp_symbols', 'documentSymbol')
   lookup('w', '项目符号', 'lsp_workspace_symbols', 'workspace/symbol')
   lookup('k', '中文快速文档', 'documentation', 'hover')
+  map('p', '开关跟随文档', function()
+    if not require('reading.docs').close_panel() then navigate('follow', '跟随文档', 'hover') end
+  end)
   lookup('i', '谁调用它', 'lsp_incoming_calls', 'prepareCallHierarchy')
   lookup('o', '它调用谁', 'lsp_outgoing_calls', 'prepareCallHierarchy')
   map('l', '切换读写高亮', highlights.toggle)
+  map('u', '值从哪来', function() require('reading.flow').open(picker, true) end)
+  map('d', '值到哪去', function() require('reading.flow').open(picker, false) end)
+  map('n', '参数名与推断类型', function()
+    navigate(require('reading.hints').toggle, '参数和类型提示', 'inlayHint')
+  end)
   map('j', '阅读与跳转历史', function() history.list(picker) end)
   map('h', '切换顶部函数名', toggle_heading)
   map('m', '添加或编辑书签', bookmarks.edit)

@@ -14,7 +14,7 @@ function M.refresh(picker, target)
   picker:find({ refresh = true, on_done = function()
     if picker.closed or not target then return end
     for item, i in picker:iter() do
-      if item == target or item.node == target then
+      if item == target or item.node == target or (item.header and item.bucket == target) then
         picker.list:view(i, math.max(1, i - math.floor(picker.list:height() / 2)), true)
         return
       end

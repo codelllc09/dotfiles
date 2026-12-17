@@ -1,4 +1,4 @@
--- 在 nvim/ 下执行 nvim --clean -l tests/reading/check.lua，使用已安装的 Python 和 C 解析器。
+-- 在 nvim/ 下执行 nvim --clean -l tests/reading/check.lua，需要 Python、Lua、TypeScript、C 解析器。
 local api, fn = vim.api, vim.fn
 local dir = fn.tempname()
 fn.mkdir(dir, 'p')
@@ -109,10 +109,12 @@ local function check()
   assert(vim.startswith(fn.stdpath('state'), dir .. '/'))
   assert(vim.startswith(fn.stdpath('cache'), dir .. '/'))
   check_builtin_calls()
+  assert(loadfile('tests/reading/graph.lua'))(dir)
   check_positions()
   vim.o.lines = 20 -- 本屏只包含 lookup 的文档字符串和注释块
   require('reading').setup()
-  assert(fn.maparg(' rd', 'n') == '')
+  assert(fn.maparg(' rd', 'n', false, true).desc == '值到哪去')
+  assert(fn.maparg(' ru', 'n', false, true).desc == '值从哪来')
   assert(fn.maparg(' ro', 'n', false, true).desc == '它调用谁')
   local file = dir .. '/profile.py'
   fn.writefile(fn.readfile('tests/reading/profile.py'), file)

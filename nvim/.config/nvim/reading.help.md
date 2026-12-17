@@ -1,6 +1,35 @@
 # 代码阅读
 
-普通模式按 **空格 r** 看菜单。下面的双字母键均先按一次空格。
+普通模式按 **空格 r** 看菜单。`r` 开头的键先按一次空格。
+
+## 四种语言试读
+
+任选一条，光标会落在 `return total` 的 `total` 上。
+
+```bash
+nvim '+call cursor(11,10)' ~/dotfiles/nvim/tests/reading/flow.ts
+nvim '+call cursor(16,10)' ~/dotfiles/nvim/tests/reading/flow.lua
+nvim '+call cursor(11,12)' ~/dotfiles/nvim/tests/reading/flow.c
+nvim '+call cursor(11,12)' ~/dotfiles/nvim/tests/reading/flow.py
+```
+
+1. `ru` 看来源。沿 `total = total + 5` 回溯折扣，`Ctrl+l` 展开，`Ctrl+h` 收起。`Tab` 从选中位置反查，`Esc` 退出。
+2. `rd` 看返回值流向 `amount`。`Enter` 进入，`Ctrl+o` 返回。
+3. `rn` 显示参数名和推断类型，再按关闭。`[R` 跳到写入，`]r` 跳到同一行的读取。`rf` 看 `checkout` 内的四处引用。
+4. 在调用的函数名上按 `rp`。移到另一个函数名，停留约 340 毫秒看右侧文档。再按 `rp` 关闭。
+
+## 真实项目
+
+[Primes](https://github.com/PlummersSoftwareLLC/Primes/tree/0bb2acaa5006a083af045c3f6462774bbd73387d) 本机试读点。前三条按 `ru`，最后一条按 `rf`。
+
+```bash
+nvim '+call cursor(282,13)' ~/Work/Primes/PrimeLua/solution_3/prog.lua
+nvim '+call cursor(144,40)' ~/Work/Primes/tools/src/commands/benchmark.ts
+nvim '+call cursor(72,26)' ~/Work/Primes/PrimePython/solution_1/PrimePY.py
+nvim '+call cursor(496,12)' ~/Work/Primes/PrimeC/solution_2/sieve_8of30_msubra_extend.c
+```
+
+Lua 追到 `l1_sieve.lua:255`，TS 看六个返回分支，Python 区分同一行的五处 `factor`，C 查看 `count` 的读写。clangd 按当前编译条件给出引用，数据流保留条件编译的候选分支。
 
 ## 一分钟试读
 
@@ -21,7 +50,10 @@ nvim '+call cursor(23, 9)' ~/dotfiles/nvim/tests/reading/profile.py
 | 按键 | 操作 |
 |---|---|
 | `ro` / `ri` | 它调用谁 / 谁调用它。首项给出所在文件和定义行，只有类型声明时标为「声明」 |
-| `rf` | 引用。列表内 `Tab` 切用途，`Ctrl+g` 切项目、测试、外部，跳过空分类 |
+| `rf` | 引用按文件和函数分组计数，`Ctrl+h/l` 收展，`Tab` 切用途，`Ctrl+g` 切项目、测试、外部 |
+| `[r` / `]r` | 本文件上一处 / 下一处引用。大写 `[R` / `]R` 只跳写入，支持次数和循环，无需空格 |
+| `ru` / `rd` | 查值的来源 / 去向，包含赋值、实参、形参和返回值 |
+| `rn` | 按文件开关行内提示。Lua、TS、C 用语言服务原生提示，Python 用 Pyright 的签名和类型。C 示例已声明类型，仅补参数名 |
 | `rl` | 开关读写高亮。默认停留 300 毫秒触发，仅使用已连接的语言服务 |
 | `rs` / `rw` | 文件大纲 / 输入名称搜索全项目符号，例如 `get_cached` |
 | `rh` | 开关当前窗口只读的顶部函数名 |
@@ -36,6 +68,8 @@ nvim '+call cursor(23, 9)' ~/dotfiles/nvim/tests/reading/profile.py
 
 **语义范围**　Python 用 Pyright，Lua、JS/TS、C/C++ 按需启动本机语言服务。调用和读写取决于语言服务，动态调用可能漏报。引用按路径区分测试和项目，按位置匹配声明与读写。最多补查 10 个其他文件，缺少依据的标为「引用」。修改容器内容时，变量本身可能属于读。
 
+**数据流**　用 Tree-sitter 静态分析 Python、Lua、TS、C。只读当前文件及项目内可解析的直接依赖链，最多 7 个文件、单文件 200 KiB、合计 512 KiB。支持相邻 Python 导入、Lua 模块、TS 相对具名导入、C 本地头文件和同名实现。循环展开一轮，分支和未解析调用显示候选。动态派发、指针别名和跨项目调用可能漏报。
+
 `40G0fa` 找到 `list.append`，`70G0fl` 找到 `len`。`ro` 可看 CPython 3.15.2 的 C 实现和直接调用。仅这两项接入固定版本，不随虚拟环境切换。缺少源码时先询问，再从 GitHub 下载并校验，放在 `stdpath('cache')/reading/cpython/`。取消则看声明。
 
 ## 中文辅助
@@ -43,6 +77,7 @@ nvim '+call cursor(23, 9)' ~/dotfiles/nvim/tests/reading/profile.py
 | 按键 | 操作 |
 |---|---|
 | `rk` | 快速文档。原生 `K` 保留，签名及围栏代码沿用原文 |
+| `rp` | 开关右侧跟随文档。只自动查本机语言服务和译文缓存，手动 `rk` 才翻译缺失内容。侧栏内 `f` 锁定或恢复，`o` 切原文，`q` 关闭 |
 | `rt` / `rv` | 翻译当前注释或选区 / 本屏完整的英文注释和文档字符串 |
 | `re` | 解释函数或选区，找不到函数时解释当前行 |
 | `rr` | 在已有译注的原文上重做，将原文和上一版交给模型，失败保留旧版 |
@@ -52,4 +87,15 @@ nvim '+call cursor(23, 9)' ~/dotfiles/nvim/tests/reading/profile.py
 
 仅缺少缓存或重做时运行 `pi --print`，默认模型可能联网计费。首次发送需确认，授权限本次会话和项目。禁用工具、项目上下文和会话保存。每次原文最多 20 段、12,000 字节。
 
-本机验证用 Neovim 0.12.6、Snacks `882c996`、Pyright 1.1.414。离线回归在 `dotfiles/nvim` 下运行 `nvim --clean -l tests/reading/check.lua`，需要 Python 和 C 解析器。
+## 回归测试
+
+本机使用 Neovim 0.12.6、Snacks `882c996`、Pyright 1.1.414、LuaLS 3.19.1、TypeScript Language Server 6.0.0、clangd 23.1.6。在 `dotfiles/nvim` 下运行，需要四种语言的解析器和语言服务。
+
+```bash
+nvim --clean -l tests/reading/check.lua
+# 本机有上述 Primes 版本时可追加
+nvim --clean -l tests/reading/primes.lua
+for ext in py lua ts c; do
+  nvim -n -i NONE --headless "tests/reading/flow.$ext" -c 'luafile tests/reading/integration.lua' -c 'cq!' || break
+done
+```
