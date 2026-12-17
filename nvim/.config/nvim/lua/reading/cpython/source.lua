@@ -62,10 +62,36 @@ local function valid(self, file)
     and fn.filereadable(self.root .. file) == 1
 end
 
+-- 部分 Argument Clinic 记录只写函数名。用同一源文件的模块定义及方法表
+-- 核对归属，不能把任意模块的同名函数当成实现。已有索引无需重新下载。
+local function qualified(self, key)
+  local module, name = key:match('^([%w_]+)%.([%w_]+)$')
+  local entry = name and self.exports[name]
+  if not entry or not valid(self, entry.file) or type(entry.impl) ~= 'string' then return end
+  local text = table.concat(fn.readfile(self.root .. entry.file), '\n'):gsub('/%*.-%*/', '')
+  local macro = entry.impl:gsub('_impl$', ''):upper() .. '_METHODDEF'
+  for body in text:gmatch('PyModuleDef_HEAD_INIT%s*,%s*(.-)}%s*;') do
+    local token = body:gsub('^%.m_name%s*=%s*', ''):match('^([^,%s]+)')
+    local owner = token and token:match('^"([%w_]+)"$')
+    if token and token:match('^[%w_]+$') then
+      owner = text:match('#%s*define%s+' .. token .. '%s+"([%w_]+)"')
+    end
+    if owner == module then
+      local methods = body:match('%.m_methods%s*=%s*([%w_]+)') or body:match('^[^,]+,[^,]+,[^,]+,%s*([%w_]+)')
+      local registrations = methods and text:match('PyMethodDef%s+' .. methods .. '%s*%[%]%s*=%s*{(.-)}%s*;')
+      if registrations and registrations:match('%f[%w_]' .. macro .. '%f[^%w_]') then
+        self.exports[key] = entry
+        return entry
+      end
+    end
+  end
+end
+
 function Index:lookup(key, constructor)
   if not self:ready() then return end
   local exports = self.exports
   local entry = constructor and (exports[key .. '.__init__'] or exports[key .. '.__new__']) or exports[key]
+  if not entry and not constructor then entry = qualified(self, key) end
   if type(entry) == 'table' and not entry.unavailable and valid(self, entry.file)
     and type(entry.impl) == 'string' and type(entry.row) == 'number' and type(entry.col) == 'number'
     and type(entry.last) == 'number' and entry.row > 0 and entry.last >= entry.row then return entry end

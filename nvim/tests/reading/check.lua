@@ -86,7 +86,14 @@ local function check_builtin_calls()
 
   -- 特意用小型替身验证调用是从语法树提取的，不能把注释和字符串算进去。
   local entry = { file = 'Python/bltinmodule.c', impl = 'builtin_len', row = 2, col = 0, last = 9 }
-  write(source.root .. 'exports.json', { vim.json.encode({ [symbol.key] = entry }) })
+  local short = { file = 'Modules/sample.c', impl = 'sample_emit_impl', row = 3, col = 0, last = 6 }
+  write(source.root .. 'exports.json', { vim.json.encode({ [symbol.key] = entry, emit = short }) })
+  write(source.root .. short.file, {
+    '#define MODULE_NAME "_sample"', 'static int', 'sample_emit_impl(void)', '{', '  return 0;', '}',
+    'static PyMethodDef methods[] = { SAMPLE_EMIT_METHODDEF };',
+    'static struct PyModuleDef mod = { PyModuleDef_HEAD_INIT, MODULE_NAME, NULL, 0, methods, NULL };',
+    'static struct PyModuleDef other = { PyModuleDef_HEAD_INIT, "other", NULL, 0, other_methods, NULL };',
+  })
   write(source.root .. entry.file, {
     'int', 'builtin_len(void)', '/*[clinic end generated code: test]*/', '{',
     '    /* ignore_me(); */', '    const char *s = "fake()";',
@@ -100,6 +107,8 @@ local function check_builtin_calls()
   assert(not cp.cached(source, resolve('add', 10)))
   assert(cp.cached(source, symbol).pos[1] == 2)
   assert(not cp.cached(other, symbol))
+  assert(source:lookup('_sample.emit').impl == short.impl)
+  assert(not source:lookup('other.emit') and not source:lookup('builtins.emit'))
   local calls = cp.items(source, symbol, entry)
   local origin = table.remove(calls, 1)
   assert(origin.origin and origin.name == 'len' and origin.file == source.root .. entry.file)
@@ -134,6 +143,22 @@ local function check_positions()
   local n = { client = { offset_encoding = 'utf-16' }, site_uri = vim.uri_from_fname(file),
     sites = { range(5), range(14) } }
   local tree = require('reading.outgoing')
+  -- 重导出曾把另一份文件的第 31 列套在仅 9 字符的第 3 行。
+  local alias = dir .. '/alias.py'
+  fn.writefile({ 'from shared import emit as emit', 'def emit(x): pass', '---------', 'async def 发送(): pass' }, alias)
+  local function definition(row, col, len, name)
+    return tree.python_definition(vim.uri_from_fname(alias), {
+      start = { line = row - 1, character = col }, ['end'] = { line = row - 1, character = col + len },
+    }, name or 'emit', 'utf-16')
+  end
+  assert(not definition(3, 30, 4) and not definition(3, 8, 4) and not definition(10, 0, 4))
+  assert(not definition(1, 27, 4) and not definition(2, 4, 4, 'miss'))
+  assert(definition(2, 4, 4) and definition(4, 10, 2, '发送'))
+  local editing = fn.bufadd(alias)
+  fn.bufload(editing)
+  api.nvim_buf_set_lines(editing, 1, 2, false, { 'x' })
+  assert(not definition(2, 4, 4))
+  api.nvim_buf_delete(editing, { force = true })
   local target = { uri = n.site_uri, selectionRange = range(5) }
   local parent = { client = n.client, depth = 0, symbol = target }
   for _, incoming in ipairs({ true, false }) do

@@ -98,6 +98,31 @@ local function flatten(tree)
   return items
 end
 
+-- Pyright 对重导出的名字有时会把导入语句的列号配给调用者的文件。
+-- 用实际文本核对两个端点，不能只凭名字和 .py 后缀替换原声明。
+function M.python_definition(uri, range, name, encoding)
+  if not uri or not uri:match('^file:.*%.pyi?$') or not range then return end
+  local a, b = range.start, range['end']
+  if not a or not b or a.line ~= b.line or a.line < 0 or a.character < 0 or b.character <= a.character then return end
+  local file = vim.uri_to_fname(uri)
+  local buf = fn.bufnr(file)
+  local line
+  if buf > 0 and api.nvim_buf_is_loaded(buf) and api.nvim_buf_get_name(buf) == file then
+    line = api.nvim_buf_get_lines(buf, a.line, a.line + 1, false)[1]
+  elseif fn.filereadable(file) == 1 then
+    line = fn.readfile(file, '', a.line + 1)[a.line + 1]
+  end
+  if not line or b.character > vim.str_utfindex(line, encoding) then return end
+  local first = vim.str_byteindex(line, encoding, a.character)
+  local last = vim.str_byteindex(line, encoding, b.character)
+  if line:sub(first + 1, last) ~= name or line:sub(last + 1):match('^[%w_]') then return end
+  local prefix = line:sub(1, first)
+  if prefix:match('^%s*class%s+$') then return vim.lsp.protocol.SymbolKind.Class end
+  if prefix:match('^%s*def%s+$') or prefix:match('^%s*async%s+def%s+$') then
+    return vim.lsp.protocol.SymbolKind.Function
+  end
+end
+
 -- 从调用点再问一次 Pyright，可以得到 statistics 等模块的 .py。预览和展开共享请求。
 local function resolve_python(n, buf, done)
   if not n.parent or not n.symbol or n.client.name ~= 'pyright' or not n.symbol.uri:match('%.pyi$')
@@ -106,9 +131,10 @@ local function resolve_python(n, buf, done)
   n.resolving = { done }
   local function finish(err, resolved)
     n.checked = not err
-    if not err and resolved then
+    if not err and type(resolved) == 'table' then
       local matches = vim.tbl_filter(function(sym)
-        return sym.name == n.symbol.name and sym.uri:match('%.py$')
+        return sym.kind ~= vim.lsp.protocol.SymbolKind.Module and sym.name == n.symbol.name
+          and sym.uri:match('%.py$') and M.python_definition(sym.uri, sym.selectionRange, sym.name, n.client.offset_encoding)
       end, resolved)
       if #matches == 1 then n.implementation, n.native = matches[1], nil end
     end
@@ -402,6 +428,26 @@ local function show(tree, picker)
   end
 end
 
+-- 直接查重导出的函数也可能收到 Module 和错误坐标。用定义请求找回实际声明，
+-- 再沿用正常的重载去重、源码查找和调用层级逻辑。
+local function recover_python(buf, client, name, done)
+  local params = vim.lsp.util.make_position_params(0, client.offset_encoding)
+  local sent = client:request('textDocument/definition', params, function(_, locations)
+    local symbols = {}
+    if type(locations) == 'table' then
+      for _, loc in ipairs(locations.uri and { locations } or locations) do
+        local uri, range = loc.targetUri or loc.uri, loc.targetSelectionRange or loc.range
+        local kind = M.python_definition(uri, range, name, client.offset_encoding)
+        if kind then
+          symbols[#symbols + 1] = { name = name, kind = kind, uri = uri, range = range, selectionRange = range }
+        end
+      end
+    end
+    done(symbols)
+  end, buf)
+  if not sent then done({}) end
+end
+
 local function open(buf, title, active, picker, incoming, source, interpreter, runtime, lua_client)
   local function prepared(results)
     if not active() then return end
@@ -435,7 +481,20 @@ local function open(buf, title, active, picker, incoming, source, interpreter, r
   if lua_client then return require('reading.runtime.lua_calls').prepare(lua_client, buf, prepared) end
   vim.lsp.buf_request_all(buf, 'textDocument/prepareCallHierarchy', function(client)
     return vim.lsp.util.make_position_params(0, client.offset_encoding)
-  end, prepared)
+  end, function(results)
+    if not active() then return end
+    for id, response in pairs(results) do
+      local client = vim.lsp.get_client_by_id(id)
+      local symbol = type(response.result) == 'table' and response.result[1]
+      if client and client.name == 'pyright' and symbol and symbol.kind == vim.lsp.protocol.SymbolKind.Module then
+        return recover_python(buf, client, symbol.name, function(symbols)
+          response.result = symbols
+          prepared(results)
+        end)
+      end
+    end
+    prepared(results)
+  end)
 end
 
 function M.open(buf, title, active, picker, incoming)
