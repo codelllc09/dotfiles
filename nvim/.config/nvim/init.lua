@@ -4,7 +4,8 @@
 --   documents   CSV、Markdown、Typst、LaTeX、Snacks、PDF 文本阅读
 --   editing     多光标、mini.nvim、快捷键提示、文件和文本导航
 --   git         Neogit、状态页缩进、Gitsigns
---   agentic     Codex ACP 对话
+--   sidekick    终端 Agent 与上下文
+--   pi-ide      给 pi 提供编辑器上下文
 --   statusline  lualine 主题与布局
 --   languages   Treesitter、Python LSP
 
@@ -284,7 +285,7 @@ local function attach_markdown_file_icons(ctx)
 end
 
 require('render-markdown').setup({
-  file_types = { 'markdown', 'AgenticChat' },
+  file_types = { 'markdown' },
   overrides = {
     filetype = {
       markdown = {
@@ -817,7 +818,7 @@ require('which-key').setup({
   preset = 'classic',
   delay = 300,
   spec = {
-    { '<Leader>a', group = 'Agentic' },
+    { '<Leader>a', group = 'Sidekick', mode = { 'n', 'x' } },
     { '<Leader>h', group = 'Git' },
   },
 })
@@ -962,27 +963,20 @@ vim.api.nvim_set_hl(0, 'GitSignsStagedAddLn', { bg = '#222b26' })
 vim.api.nvim_set_hl(0, 'GitSignsStagedChangeLn', { bg = '#222632' })
 vim.api.nvim_set_hl(0, 'GitSignsStagedDeleteLn', { bg = '#30242a' })
 
--- ## @agentic Codex ACP 对话
-vim.pack.add({ 'https://github.com/carlos-algms/agentic.nvim' })
-local agentic = require('agentic')
-local codex_acp = vim.fn.expand('~/.local/share/avante-codex-acp/node_modules/.bin/codex-acp')
-agentic.setup({
-  provider = 'codex-acp',
-  acp_providers = {
-    ['codex-acp'] = {
-      command = vim.fn.executable(codex_acp) == 1 and codex_acp or 'codex-acp',
-      env = { CODEX_PATH = vim.env.CODEX_PATH or vim.fn.exepath('codex') },
-    },
-  },
-})
--- 沿用 @autoread，避免插件强制重载有未保存修改的文件。
-vim.api.nvim_clear_autocmds({ group = 'AgenticCleanup', event = 'FileChangedShell', pattern = '*' })
-vim.keymap.set({ 'n', 'x' }, '<Leader>aa', agentic.open, { desc = '打开 Codex 对话' })
-vim.keymap.set('n', '<Leader>at', agentic.toggle, { desc = '切换 Codex 侧栏' })
-vim.keymap.set({ 'n', 'x' }, '<Leader>ac', agentic.add_selection_or_file_to_context, { desc = '添加选区或文件' })
-vim.keymap.set({ 'n', 'x' }, '<Leader>an', agentic.new_session, { desc = '新建 Codex 对话' })
-vim.keymap.set('n', '<Leader>ah', agentic.restore_session, { desc = '恢复 Codex 对话' })
-vim.keymap.set('n', '<Leader>aS', agentic.stop_generation, { desc = '停止当前回复' })
+-- ## @sidekick 终端 Agent 与上下文
+vim.pack.add({ 'https://github.com/folke/sidekick.nvim' })
+require('sidekick').setup({ nes = { enabled = false } }) -- 只用 CLI，保留原有 Tab 行为
+
+-- 沿用官方通用 CLI 键位，终端窗口内使用插件默认映射。
+local cli = require('sidekick.cli')
+vim.keymap.set({ 'n', 't', 'i', 'x' }, '<C-.>', cli.focus, { desc = '切换 Sidekick 焦点' })
+vim.keymap.set('n', '<Leader>aa', cli.toggle, { desc = '打开或隐藏终端 Agent' })
+vim.keymap.set('n', '<Leader>as', cli.select, { desc = '选择终端 Agent' })
+vim.keymap.set('n', '<Leader>ad', cli.close, { desc = '断开会话（关闭内置终端）' })
+vim.keymap.set({ 'n', 'x' }, '<Leader>at', function() cli.send({ msg = '{this}' }) end, { desc = '附上当前位置或选区范围' })
+vim.keymap.set('n', '<Leader>af', function() cli.send({ msg = '{file}' }) end, { desc = '附上当前文件路径' })
+vim.keymap.set('x', '<Leader>av', function() cli.send({ msg = '{selection}' }) end, { desc = '附上选中文本' })
+vim.keymap.set({ 'n', 'x' }, '<Leader>ap', cli.prompt, { desc = '选择提示词' })
 
 -- ## @pi-ide 给 pi 提供编辑器上下文
 -- nvim 侧只把当前 buffer、光标、选区写进 $XDG_RUNTIME_DIR/pi-ide/<pid>.json，

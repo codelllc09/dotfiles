@@ -10,6 +10,6 @@ Neovim 0.12.5 · render-markdown.nvim `8e87953`。打开 Markdown 后会自动�
 | 边写边对照渲染结果 | `:RenderMarkdown preview` 在侧面打开预览。在预览窗口执行 `:close` 收起 |
 | 查看光标行周围更多源码 | `:RenderMarkdown expand` 扩大显示源码的范围，`:RenderMarkdown contract` 缩小 |
 
-阅读长段落时可用 `gj`／`gk` 按屏幕上的折行移动。预览图片或 Mermaid 用 [Snacks 的 `\i`](snacks.nvim.help.md)。在 [Agentic 侧栏](agentic.nvim.help.md) 中，局部按键 `\m` 会打开模型选择器。
+阅读长段落时可用 `gj`／`gk` 按屏幕上的折行移动。预览图片或 Mermaid 用 [Snacks 的 `\i`](snacks.nvim.help.md)。
 
 内置帮助见 `:help render-markdown-commands`。
