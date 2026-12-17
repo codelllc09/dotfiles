@@ -129,6 +129,43 @@ local function check_builtin_calls()
   assert(not cp.cached(source, symbol))
 end
 
+-- 模拟 Pyright 对同名方法别名返回两个类。必须在各自的赋值行上查右值。
+local function check_aliases()
+  local file = dir .. '/methods.py'
+  local uri = vim.uri_from_fname(file)
+  fn.writefile({
+    'class A:', '    def send(self): pass', '    emit = send',
+    'class B:', '    def send(self): pass', '    emit = send',
+  }, file)
+  local function range(row, col)
+    return { start = { line = row, character = col }, ['end'] = { line = row, character = col + 4 } }
+  end
+  local client = { offset_encoding = 'utf-16' }
+  function client:request(method, params, reply)
+    if method == 'textDocument/definition' then
+      reply(nil, { { uri = uri, range = range(2, 4) }, { uri = uri, range = range(5, 4) } })
+    else
+      assert(method == 'textDocument/prepareCallHierarchy')
+      assert(params.textDocument.uri == uri and params.position.character == 11)
+      local row = params.position.line - 1
+      reply(nil, { { uri = uri, name = 'send', kind = 6, selectionRange = range(row, 8) } })
+    end
+    return true
+  end
+  local function resolve()
+    local result
+    require('reading.python_calls').recover(0, client, 'emit', function() return true end, function(items, alias)
+      assert(#items == 0 or alias == 'emit')
+      result = vim.tbl_map(function(item) return item.selectionRange.start.line end, items)
+    end)
+    return result
+  end
+  assert(vim.deep_equal(resolve(), { 1, 4 }))
+  -- 第二个结果无实现时，不能默默选中第一个。
+  fn.writefile({ 'class A:', '    def send(self): pass', '    emit = send', '', 'class B:', '    emit = factory()' }, file)
+  assert(#resolve() == 0)
+end
+
 local function check_positions()
   local refs = require('reading.references')
   assert(refs.category('/repo/lib.py', '/repo') == '項目')
@@ -147,9 +184,9 @@ local function check_positions()
   local alias = dir .. '/alias.py'
   fn.writefile({ 'from shared import emit as emit', 'def emit(x): pass', '---------', 'async def 发送(): pass' }, alias)
   local function definition(row, col, len, name)
-    return tree.python_definition(vim.uri_from_fname(alias), {
+    return require('reading.python_calls').definition(vim.uri_from_fname(alias), {
       start = { line = row - 1, character = col }, ['end'] = { line = row - 1, character = col + len },
-    }, name or 'emit', 'utf-16')
+    }, name or 'emit', 'utf-16', true)
   end
   assert(not definition(3, 30, 4) and not definition(3, 8, 4) and not definition(10, 0, 4))
   assert(not definition(1, 27, 4) and not definition(2, 4, 4, 'miss'))
@@ -158,6 +195,14 @@ local function check_positions()
   fn.bufload(editing)
   api.nvim_buf_set_lines(editing, 1, 2, false, { 'x' })
   assert(not definition(2, 4, 4))
+  api.nvim_buf_set_lines(editing, 0, -1, false, {
+    '    emit = send  # alias', '发送 = 消息.send', 'emit = make()', 'emit = make().send', 'emit = a if flag else b',
+  })
+  local kind, target = definition(1, 4, 4)
+  assert(not kind and target.name == 'send' and target.character == 11)
+  local _, member = definition(2, 0, 2, '发送')
+  assert(member.name == 'send' and member.character == 8)
+  for i = 3, 5 do assert(not select(2, definition(i, 0, 4))) end
   api.nvim_buf_delete(editing, { force = true })
   local target = { uri = n.site_uri, selectionRange = range(5) }
   local parent = { client = n.client, depth = 0, symbol = target }
@@ -197,6 +242,7 @@ local function check()
   check_builtin_calls()
   check_runtime_declarations()
   assert(loadfile('tests/reading/graph.lua'))(dir)
+  check_aliases()
   check_positions()
   vim.o.lines = 20 -- 本屏只包含 lookup 的文档字符串和注释块
   require('reading').setup()

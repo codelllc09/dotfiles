@@ -63,6 +63,15 @@ do
   end
   local function define_colors()
     local background = vim.o.background == 'dark' and 1 or 2
+    -- 默认主题的 NonText、LineNr 与 Visual 同色，选中行会吞掉路径和列号。
+    if (vim.g.colors_name or 'default') == 'default' then
+      local path = background == 1 and '#b6c8e3' or '#304568'
+      local selected = background == 1 and '#2b4062' or '#d2e3fa'
+      vim.api.nvim_set_hl(0, 'SnacksPickerListCursorLine', { bg = selected })
+      for _, group in ipairs({ 'Dir', 'Col', 'PathHidden', 'PathIgnored' }) do
+        vim.api.nvim_set_hl(0, 'SnacksPicker' .. group, { fg = path })
+      end
+    end
     for _, entry in ipairs(palette) do
       local name = 'ClassicVim' .. entry[3]:match('^%w+')
       vim.api.nvim_set_hl(0, name, { fg = entry[background], bold = entry.bold, underline = entry.underline })

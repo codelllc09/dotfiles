@@ -1,0 +1,113 @@
+-- Pyright 有时只返回重导出的模块或别名所在的赋值行。
+local M = {}
+local fn, api = vim.fn, vim.api
+local kinds = vim.lsp.protocol.SymbolKind
+
+-- 只沿单纯的名称绑定追踪。工厂调用、下标、条件表达式等都不能当作实现。
+local function alias_target(line, first, last, encoding)
+  local ok, parser = pcall(vim.treesitter.get_string_parser, line, 'python')
+  if not ok or not parser then return end
+  local trees = parser:parse()
+  if not trees or not trees[1] then return end
+  local root = trees[1]:root()
+  local stmt = root:named_child(0)
+  if root:has_error() or not stmt or stmt:type() ~= 'expression_statement' then return end
+  local assign = stmt:named_child(0)
+  if not assign or assign:type() ~= 'assignment' then return end
+  local left, right = assign:field('left')[1], assign:field('right')[1]
+  if not left or left:type() ~= 'identifier' or not right then return end
+  local _, a, _, b = left:range()
+  if first ~= a or last ~= b then return end
+  local target = right:type() == 'attribute' and right:field('attribute')[1] or right
+  while right and right:type() == 'attribute' do right = right:field('object')[1] end
+  if not right or right:type() ~= 'identifier' or not target then return end
+  local _, col = target:start()
+  return { name = vim.treesitter.get_node_text(target, line), character = vim.str_utfindex(line, encoding, col) }
+end
+
+-- Pyright 对重导出的名字有时会把导入语句的列号配给调用者的文件。
+-- 用实际文本核对两个端点，不能只凭名字和 .py 后缀替换原声明。
+function M.definition(uri, range, name, encoding, follow)
+  if not uri or not uri:match('^file:.*%.pyi?$') or not range then return end
+  local a, b = range.start, range['end']
+  if not a or not b or a.line ~= b.line or a.line < 0 or a.character < 0 or b.character <= a.character then return end
+  local file = vim.uri_to_fname(uri)
+  local buf = fn.bufnr(file)
+  local line
+  if buf > 0 and api.nvim_buf_is_loaded(buf) and api.nvim_buf_get_name(buf) == file then
+    line = api.nvim_buf_get_lines(buf, a.line, a.line + 1, false)[1]
+  elseif fn.filereadable(file) == 1 then
+    line = fn.readfile(file, '', a.line + 1)[a.line + 1]
+  end
+  if not line or b.character > vim.str_utfindex(line, encoding) then return end
+  local first = vim.str_byteindex(line, encoding, a.character)
+  local last = vim.str_byteindex(line, encoding, b.character)
+  if line:sub(first + 1, last) ~= name or line:sub(last + 1):match('^[%w_]') then return end
+  local prefix = line:sub(1, first)
+  if prefix:match('^%s*class%s+$') then return kinds.Class end
+  if prefix:match('^%s*def%s+$') or prefix:match('^%s*async%s+def%s+$') then
+    return kinds.Function
+  end
+  if follow and prefix:match('^%s*$') then return nil, alias_target(line, first, last, encoding) end
+end
+
+-- 先查赋值位置，再在原文件、原作用域内向 Pyright 查询右值的调用层级。
+-- 连续别名串行处理。候选不全、循环或超出预算时保留原始定义列表。
+function M.recover(buf, client, name, active, done)
+  local encoding = client.offset_encoding
+  local symbols, queue, seen = {}, {}, {}
+  local function request(method, params, handle)
+    if not active() then return end
+    local sent = client:request('textDocument/' .. method, params, function(err, result)
+      if not active() then return end
+      if err then return done({}) end
+      handle(type(result) == 'table' and result or {})
+    end, buf)
+    if not sent then done({}) end
+  end
+  local step
+  local function definitions(params, word)
+    request('definition', params, function(locations)
+      if locations.uri then locations = { locations } end
+      if #locations == 0 then return done({}) end
+      for _, loc in ipairs(locations) do
+        local uri, range = loc.targetUri or loc.uri, loc.targetSelectionRange or loc.range
+        local kind, target = M.definition(uri, range, word, encoding, true)
+        if kind then
+          symbols[#symbols + 1] = { name = word, kind = kind, uri = uri, range = range, selectionRange = range }
+        elseif target then
+          local key = table.concat({ uri, range.start.line, target.character }, ':')
+          if not seen[key] then
+            if #queue >= 8 then return done({}) end
+            seen[key] = true
+            queue[#queue + 1] = { word = target.name, params = {
+              textDocument = { uri = uri }, position = { line = range.start.line, character = target.character },
+            } }
+          end
+        else
+          return done({})
+        end
+      end
+      step()
+    end)
+  end
+  local index = 0
+  step = function()
+    index = index + 1
+    local next_alias = queue[index]
+    if not next_alias then return done(symbols, #queue > 0 and name or nil) end
+    request('prepareCallHierarchy', next_alias.params, function(items)
+      if #items == 0 or items[1].kind == kinds.Module then
+        return definitions(next_alias.params, next_alias.word)
+      end
+      for _, item in ipairs(items) do
+        if not M.definition(item.uri, item.selectionRange, item.name, encoding) then return done({}) end
+        symbols[#symbols + 1] = item
+      end
+      step()
+    end)
+  end
+  definitions(vim.lsp.util.make_position_params(0, encoding), name)
+end
+
+return M

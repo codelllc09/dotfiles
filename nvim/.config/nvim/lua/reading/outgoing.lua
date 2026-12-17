@@ -2,6 +2,7 @@
 local M = {}
 local fn, api = vim.fn, vim.api
 local ui = require('reading.ui')
+local python = require('reading.python_calls')
 local last = {}
 api.nvim_create_autocmd({ 'TextChanged', 'TextChangedI', 'BufWritePost', 'FileChangedShellPost' }, {
   group = api.nvim_create_augroup('ReadingCallTree', { clear = true }),
@@ -48,17 +49,26 @@ function M.format(item)
   local stub = not n.native and (file:match('%.pyi$') or file:match('%.d%.[mc]?ts$') or n.runtime_key
     or item.file:match('^/usr/include/.*%.h$') or item.file:find('/lua_ls/meta/', 1, true))
   local prefix = item.origin and (stub and '聲明' or '定義') or '  '
-  local width = math.min(21, math.floor(vim.o.columns / 5))
+  local width = item.name_width or math.min(21, math.floor(vim.o.columns / 5))
   local gap = string.rep(' ', math.max(1, width - fn.strdisplaywidth(pad .. item.name)))
   local count = n.sites and #n.sites or 0
-  local detail = item.note or (item.origin and fn.fnamemodify(item.file, ':h:~:.') or stub and '聲明' or '')
+  local detail = item.note or (stub and '聲明' or '')
   if n.cycle then detail = '遞歸' elseif n.error then detail = '查詢失敗，可重試' end
+  local suffix = { detail ~= '' and '  ' .. detail or '', 'Comment' }
+  if item.origin and not item.note and not n.error then
+    -- 长环境路径折叠中间部分，保留末尾的包名和模块目录。
+    suffix = { '', resolve = function(available)
+      local dir = fn.fnamemodify(item.file, ':h')
+      if available < 9 or dir == fn.getcwd() or dir == '.' then return {} end
+      return { { '  ' .. Snacks.picker.util.truncpath(dir, available - 4), 'SnacksPickerDir' } }
+    end }
+  end
   return {
     { prefix .. pad .. (item.origin and ' ' or '↳ ') .. arrow .. ' ', item.origin and 'DiagnosticOk' or 'Comment' },
     { item.name .. gap, 'Function' },
     { file .. ':' .. item.pos[1], item.origin and 'DiagnosticInfo' or 'SnacksPickerFile' },
     { count > 0 and ('  ×%d'):format(count) or '', 'DiagnosticHint' },
-    { detail ~= '.' and '  ' .. detail or '', 'Comment' },
+    suffix,
   }
 end
 
@@ -79,6 +89,11 @@ local function flatten(tree)
   local items = {}
   local function visit(n)
     local item = location(n, tree)
+    if n.alias then
+      local owner = (n.symbol.detail or ''):match('^class (%S+)')
+      item.name = n.alias .. ' → ' .. (owner and owner .. '.' or '') .. item.name
+      item.text = item.name .. ' ' .. fn.fnamemodify(item.file, ':t')
+    end
     if tree.project and n.parent and not ui.inside(item.file, tree.root) then return end
     item.node, item.origin = n, not n.parent
     if n.parent and tree.incoming and not n.native and #n.sites > 0 then
@@ -94,33 +109,17 @@ local function flatten(tree)
       for _, child in ipairs(n.children or {}) do visit(child) end
     end
   end
-  for _, root in ipairs(tree.roots) do visit(root) end
+  local candidates, width = {}, 0
+  for _, root in ipairs(tree.roots) do
+    local index = #items + 1
+    visit(root)
+    if tree.choices then
+      candidates[#candidates + 1] = items[index]
+      width = math.max(width, fn.strdisplaywidth(items[index].name))
+    end
+  end
+  for _, item in ipairs(candidates) do item.name_width = width + 2 end
   return items
-end
-
--- Pyright 对重导出的名字有时会把导入语句的列号配给调用者的文件。
--- 用实际文本核对两个端点，不能只凭名字和 .py 后缀替换原声明。
-function M.python_definition(uri, range, name, encoding)
-  if not uri or not uri:match('^file:.*%.pyi?$') or not range then return end
-  local a, b = range.start, range['end']
-  if not a or not b or a.line ~= b.line or a.line < 0 or a.character < 0 or b.character <= a.character then return end
-  local file = vim.uri_to_fname(uri)
-  local buf = fn.bufnr(file)
-  local line
-  if buf > 0 and api.nvim_buf_is_loaded(buf) and api.nvim_buf_get_name(buf) == file then
-    line = api.nvim_buf_get_lines(buf, a.line, a.line + 1, false)[1]
-  elseif fn.filereadable(file) == 1 then
-    line = fn.readfile(file, '', a.line + 1)[a.line + 1]
-  end
-  if not line or b.character > vim.str_utfindex(line, encoding) then return end
-  local first = vim.str_byteindex(line, encoding, a.character)
-  local last = vim.str_byteindex(line, encoding, b.character)
-  if line:sub(first + 1, last) ~= name or line:sub(last + 1):match('^[%w_]') then return end
-  local prefix = line:sub(1, first)
-  if prefix:match('^%s*class%s+$') then return vim.lsp.protocol.SymbolKind.Class end
-  if prefix:match('^%s*def%s+$') or prefix:match('^%s*async%s+def%s+$') then
-    return vim.lsp.protocol.SymbolKind.Function
-  end
 end
 
 -- 从调用点再问一次 Pyright，可以得到 statistics 等模块的 .py。预览和展开共享请求。
@@ -134,7 +133,7 @@ local function resolve_python(n, buf, done)
     if not err and type(resolved) == 'table' then
       local matches = vim.tbl_filter(function(sym)
         return sym.kind ~= vim.lsp.protocol.SymbolKind.Module and sym.name == n.symbol.name
-          and sym.uri:match('%.py$') and M.python_definition(sym.uri, sym.selectionRange, sym.name, n.client.offset_encoding)
+          and sym.uri:match('%.py$') and python.definition(sym.uri, sym.selectionRange, sym.name, n.client.offset_encoding)
       end, resolved)
       if #matches == 1 then n.implementation, n.native = matches[1], nil end
     end
@@ -422,30 +421,11 @@ local function show(tree, picker)
   if p then
     tree.picker = p
     if tree.selected then ui.refresh(p, tree.selected) end
+    if tree.choices then return end
     for _, n in ipairs(tree.roots) do
       if not n.children and not n.loading then expand(tree, n, p) end
     end
   end
-end
-
--- 直接查重导出的函数也可能收到 Module 和错误坐标。用定义请求找回实际声明，
--- 再沿用正常的重载去重、源码查找和调用层级逻辑。
-local function recover_python(buf, client, name, done)
-  local params = vim.lsp.util.make_position_params(0, client.offset_encoding)
-  local sent = client:request('textDocument/definition', params, function(_, locations)
-    local symbols = {}
-    if type(locations) == 'table' then
-      for _, loc in ipairs(locations.uri and { locations } or locations) do
-        local uri, range = loc.targetUri or loc.uri, loc.targetSelectionRange or loc.range
-        local kind = M.python_definition(uri, range, name, client.offset_encoding)
-        if kind then
-          symbols[#symbols + 1] = { name = name, kind = kind, uri = uri, range = range, selectionRange = range }
-        end
-      end
-    end
-    done(symbols)
-  end, buf)
-  if not sent then done({}) end
 end
 
 local function open(buf, title, active, picker, incoming, source, interpreter, runtime, lua_client)
@@ -458,9 +438,10 @@ local function open(buf, title, active, picker, incoming, source, interpreter, r
         local seen, stubs = {}, {}
         for _, symbol in ipairs(response.result) do
           local root = node(client, symbol, nil, nil, stubs)
+          root.alias = response.alias
           if not seen[root.key] then
             roots[#roots + 1] = root
-            keys[#keys + 1] = id .. ':' .. root.key
+            keys[#keys + 1] = id .. ':' .. (root.alias or '') .. ':' .. root.key
             seen[root.key] = true
           end
         end
@@ -474,6 +455,14 @@ local function open(buf, title, active, picker, incoming, source, interpreter, r
       local root = vim.fs.root(buf, '.git') or vim.fs.dirname(api.nvim_buf_get_name(buf))
       tree = { key = key, title = title, buf = buf, root = root, roots = roots, incoming = incoming,
         source = source, runtime = runtime, lua_client = lua_client }
+      if #roots > 1 and roots[1].alias then
+        tree.choices = true
+        tree.title = title .. ' · ' .. #roots .. ' 個候選'
+        table.sort(roots, function(a, b)
+          if a.symbol.uri ~= b.symbol.uri then return a.symbol.uri < b.symbol.uri end
+          return a.symbol.selectionRange.start.line < b.symbol.selectionRange.start.line
+        end)
+      end
       last[kind] = tree
     end
     show(tree, picker)
@@ -486,9 +475,12 @@ local function open(buf, title, active, picker, incoming, source, interpreter, r
     for id, response in pairs(results) do
       local client = vim.lsp.get_client_by_id(id)
       local symbol = type(response.result) == 'table' and response.result[1]
-      if client and client.name == 'pyright' and symbol and symbol.kind == vim.lsp.protocol.SymbolKind.Module then
-        return recover_python(buf, client, symbol.name, function(symbols)
-          response.result = symbols
+      if client and client.name == 'pyright' and not response.err
+        and (not symbol or symbol.kind == vim.lsp.protocol.SymbolKind.Module) then
+        local name = symbol and symbol.name or fn.expand('<cword>')
+        if name == '' then return prepared(results) end
+        return python.recover(buf, client, name, active, function(symbols, alias)
+          response.result, response.alias = symbols, alias
           prepared(results)
         end)
       end
