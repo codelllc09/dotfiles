@@ -1,0 +1,132 @@
+name: Neovim reading QA
+'on':
+  push:
+    branches: ['codex/nvim-reading-qa-b310f27']
+    paths: ['.github/workflows/nvim-reading-qa.yml']
+permissions:
+  contents: read
+jobs:
+  regression:
+    if: github.event.before == 'b310f270671b0c8e7c647fddca17fae48db74c04'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out exact reading revision
+        run: |
+          git init -q .
+          git fetch --quiet --no-tags --depth=1 https://github.com/codelllc09/dotfiles.git b310f270671b0c8e7c647fddca17fae48db74c04
+          git checkout -q --detach FETCH_HEAD
+          git rev-parse HEAD
+      - name: Install verified uv binary
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o uv.tgz https://github.com/astral-sh/uv/releases/download/0.13.17/uv-x86_64-unknown-linux-gnu.tar.gz
+          echo 'aed32e5d7f83da8d91dc5cd266791282eb2c4d0393ae825d26786d1cf72ac55c  uv.tgz' | sha256sum -c
+          tar -xzf uv.tgz
+          echo "$PWD/uv-x86_64-unknown-linux-gnu" >> "$GITHUB_PATH"
+      - name: CPython, Lua, libc and Node index tests
+        working-directory: nvim
+        run: |
+          uv run --no-project --isolated --python 3.12 python -I tests/reading/test_cpython.py -v
+          uv run --no-project --isolated --python 3.12 python -I tests/reading/test_runtime.py -v
+      - name: Install verified Neovim and build Python and TypeScript parsers
+        if: '!cancelled()'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o nvim.tgz https://github.com/neovim/neovim/releases/download/v0.12.6/nvim-linux-x86_64.tar.gz
+          echo '474430d53e6264f6d6dd18db42d6dc9df3a1b56ca9e88a325bbf860e1a811d87  nvim.tgz' | sha256sum -c
+          tar -xzf nvim.tgz
+          echo "$PWD/nvim-linux-x86_64/bin" >> "$GITHUB_PATH"
+          dest="$HOME/.local/share/nvim/site/parser"
+          mkdir -p "$dest"
+          for spec in python:v0.25.0 typescript:v0.23.2; do
+            lang=${spec%:*}
+            tag=${spec#*:}
+            mkdir "$lang"
+            curl -fsSL --retry 3 "https://codeload.github.com/tree-sitter/tree-sitter-$lang/tar.gz/refs/tags/$tag" | tar -xz --strip-components=1 -C "$lang"
+            src="$lang/src"
+            if [[ "$lang" == typescript ]]; then src="$lang/typescript/src"; fi
+            cc -shared -fPIC -O1 -I"$src" "$src/parser.c" "$src/scanner.c" -o "$dest/$lang.so"
+          done
+      - name: Reading and data flow in Python, Lua, C and TypeScript
+        if: '!cancelled()'
+        working-directory: nvim
+        run: |
+          nvim --version | head -n 3
+          nvim --clean -l tests/reading/check.lua
+      - name: Check Pyright, pandas and chained aliases with Unicode paths
+        if: '!cancelled()'
+        working-directory: nvim
+        run: |
+          project="$RUNNER_TEMP/probe"
+          mkdir -p "$project"
+          printf '%s\n' '[project]' 'name = "reading-tests"' 'version = "0.0.1"' 'requires-python = ">=3.12,<3.13"' 'dependencies = ["pandas==2.3.3"]' > "$project/pyproject.toml"
+          uv sync --directory "$project" --python 3.12
+          npm install --prefix "$project" --ignore-scripts --no-fund --no-audit pyright@1.1.414
+          export PATH="$project/node_modules/.bin:$PATH" VIRTUAL_ENV="$project/.venv"
+          cat > "$project/probe.lua" <<'LUA'
+          local api, fn = vim.api, vim.fn
+          vim.opt.runtimepath:prepend(fn.stdpath('data') .. '/site')
+          vim.opt.runtimepath:prepend(fn.getcwd() .. '/.config/nvim')
+          local project = fn.tempname() .. ' 阅读'
+          fn.mkdir(project, 'p')
+          fn.writefile({
+            'import pandas as pd',
+            'data = pd.read_csv("input.csv")',
+            'result = data.groupby(["city"])["score"].agg(["count", "mean"])',
+            'def target(x): return x + 1',
+            'copy = target',
+            'again = copy',
+            'result2 = again(1)',
+          }, project .. '/probe.py')
+          vim.cmd.edit(fn.fnameescape(project .. '/probe.py'))
+          vim.bo.filetype = 'python'
+          local id = assert(vim.lsp.start({
+            name = 'pyright', cmd = {'pyright-langserver', '--stdio'}, root_dir = project,
+            settings = { python = { pythonPath = assert(vim.env.VIRTUAL_ENV) .. '/bin/python',
+              analysis = { useLibraryCodeForTypes = true, diagnosticMode = 'openFilesOnly' } } },
+          }))
+          local client = assert(vim.lsp.get_client_by_id(id))
+          assert(vim.wait(15000, function() return client.initialized end))
+          local function check(row, word)
+            api.nvim_win_set_cursor(0, {row, assert(fn.getline(row):find(word,1,true))-1})
+            local results, paths
+            require('reading.python_calls').recover(api.nvim_get_current_buf(), client, word, function() return true end,
+              function(r,p) results,paths=r,p end)
+            assert(vim.wait(30000,function() return results ~= nil end))
+            assert(#results>0, word .. ' did not resolve')
+            return results, paths
+          end
+          local targets,paths = check(7,'again')
+          assert(#targets==1 and targets[1].name=='target' and #paths[1]==2)
+          assert(paths[1][1].text=='again = copy' and paths[1][2].text=='copy = target')
+          local roots,aliases = check(3,'agg')
+          local owners = {}
+          for i,root in ipairs(roots) do
+            assert(root.name=='aggregate' and #aliases[i]==1 and aliases[i][1].text=='agg = aggregate')
+            local owner = assert(root.detail:match('^class (%S+)'))
+            owners[owner] = true
+            local result = assert(client:request_sync('callHierarchy/outgoingCalls',{item=root},30000,0))
+            assert(not result.err and #result.result>0)
+            print(owner, aliases[i][1].range.start.line+1, '->', root.selectionRange.start.line+1, #result.result)
+            if owner=='DataFrameGroupBy' then
+              local found = false
+              for _,edge in ipairs(result.result) do
+                if edge.to.name=='agg' and (edge.to.detail or ''):match('^class Apply ') then
+                  assert(#edge.fromRanges==2)
+                  print('Apply.agg',edge.fromRanges[1].start.line+1,edge.fromRanges[2].start.line+1)
+                  found = true
+                end
+              end
+              assert(found)
+            end
+          end
+          assert(owners.SeriesGroupBy and owners.DataFrameGroupBy)
+          client:stop()
+          fn.delete(project,'rf')
+          print('Pyright and pandas OK')
+          LUA
+          nvim --clean -l "$project/probe.lua"
