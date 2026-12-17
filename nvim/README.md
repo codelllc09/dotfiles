@@ -10,6 +10,10 @@ Neovim 的编辑、Git 和文档预览都在 [init.lua](.config/nvim/init.lua) �
 stow --no-folding --ignore='^(README\.md|tests)$' -t "$HOME" nvim
 ```
 
+## 代码阅读
+
+在本目录运行 `nvim +6 tests/reading/profile.py`。按 **空格 r** 看菜单，`t` 翻译注释，`d` 预览定义，`m` 添加书签。[试读指南](.config/nvim/reading.help.md)
+
 ## 文档预览
 
 Markdown 使用 render-markdown，Typst 使用 Markview。在 kitty 中，Snacks 可以在行内显示公式与 Mermaid 图。

@@ -3,6 +3,7 @@
 --   core        基础选项、文件自动重读、输入法
 --   documents   CSV、Markdown、Typst、LaTeX、Snacks、PDF 文本阅读
 --   editing     多光标、mini.nvim、快捷键提示、文件和文本导航
+--   reading     定义预览、项目书签、中文对照
 --   git         Neogit、状态页缩进、Gitsigns
 --   sidekick    终端 Agent 与上下文
 --   pi-ide      给 pi 提供编辑器上下文
@@ -819,6 +820,7 @@ require('which-key').setup({
   delay = 300,
   spec = {
     { '<Leader>a', group = 'Sidekick', mode = { 'n', 'x' } },
+    { '<Leader>r', group = '阅读', mode = { 'n', 'x' } },
     { '<Leader>h', group = 'Git' },
   },
 })
@@ -832,6 +834,9 @@ end, { desc = 'MiniFiles（定位当前文件）' })
 vim.keymap.set('n', '<Leader>f', function() MiniPick.builtin.files() end, { desc = '查找文件' })
 vim.keymap.set('n', '<Leader>b', function() MiniPick.builtin.buffers() end, { desc = '切换缓冲区' })
 vim.keymap.set('n', '<Leader>g', function() MiniPick.builtin.grep_live() end, { desc = '实时全文搜索' })
+
+-- ## @reading 代码阅读
+require('reading').setup()
 
 -- ### @terminal Snacks 终端
 local function focus_terminal()
