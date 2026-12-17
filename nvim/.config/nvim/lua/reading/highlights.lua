@@ -5,9 +5,9 @@ local enabled, generation, shown, timer, cancel = true, 0
 
 local function colors()
   local dark = vim.o.background == 'dark'
-  api.nvim_set_hl(0, 'ReadingRead', { bg = dark and '#214352' or '#d2edf9' })
-  api.nvim_set_hl(0, 'ReadingWrite', { bg = dark and '#5a4325' or '#ffe4ad', bold = true })
-  api.nvim_set_hl(0, 'ReadingUse', { bg = dark and '#37394c' or '#e3e4f3' })
+  api.nvim_set_hl(0, 'ReadingRead', { fg = '#081b31', bg = dark and '#69bafa' or '#89c6ff' })
+  api.nvim_set_hl(0, 'ReadingWrite', { fg = '#301804', bg = dark and '#ffbd62' or '#ffb454', bold = true })
+  api.nvim_set_hl(0, 'ReadingUse', { fg = '#23183a', bg = dark and '#b6a5e7' or '#c2b6ed' })
 end
 
 local function clear()

@@ -13,7 +13,7 @@ nvim '+call cursor(23, 9)' ~/dotfiles/nvim/tests/reading/profile.py
 1. 在 `report` 上按 `ro`。输入 `lookup`，按 `Ctrl+l` 展开，再按 `Ctrl+j` 预览 `cache.py` 的 `get_cached`。
 2. 在同一个列表输入 `len`，按 `Tab`。第 71 行的两个 `len` 分列在 29、44 列。按两次 `Ctrl+j` 选中后者，回车进入，`Ctrl+o` 回到 `report`。
 3. 输入 `84G0f.l` 定位 `statistics.mean`。按 `rk` 看中文文档，`o` 切换原文，`p` 固定到右侧。用 `Ctrl+w l` 进入右窗，按 `q` 关闭。
-4. 输入 `31G0fezt` 停在 `entries`。棕底是写，蓝底是读。按 `rf`，用 `Tab` 分别看声明、读、写。
+4. 输入 `31G0fezt` 停在 `entries`。亮蓝底是读，琥珀底加粗是写，淡紫底表示读写未区分。按 `rf`，用 `Tab` 分别看声明、读、写。
 5. 输入 `5G`，按 `rt` 翻译注释，`rr` 重译，`rc` 清除。输入 `58Gzt` 再按 `rh`，顶部显示 `Leaderboard › report` 及可容纳的签名。
 
 ## 导航
