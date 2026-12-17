@@ -154,8 +154,12 @@ local function check_aliases()
   end
   local function resolve()
     local result
-    require('reading.python_calls').recover(0, client, 'emit', function() return true end, function(items, alias)
-      assert(#items == 0 or alias == 'emit')
+    require('reading.python_calls').recover(0, client, 'emit', function() return true end, function(items, paths)
+      for i, item in ipairs(items) do
+        local path = paths[i]
+        assert(#path == 1 and path[1].text == 'emit = send' and path[1].uri == uri)
+        assert(path[1].range.start.line == item.selectionRange.start.line + 1)
+      end
       result = vim.tbl_map(function(item) return item.selectionRange.start.line end, items)
     end)
     return result
@@ -164,6 +168,33 @@ local function check_aliases()
   -- 第二个结果无实现时，不能默默选中第一个。
   fn.writefile({ 'class A:', '    def send(self): pass', '    emit = send', '', 'class B:', '    emit = factory()' }, file)
   assert(#resolve() == 0)
+
+  -- 连续别名保留中间位置，回到同一个赋值位置时立即终止。
+  local function chain(cycle)
+    fn.writefile({ 'emit = copy', 'copy = ' .. (cycle and 'emit' or 'send'), 'def send(): pass' }, file)
+    local queries, result = 0
+    function client:request(method, params, reply)
+      queries = queries + 1
+      if method == 'textDocument/definition' then
+        local row = queries == 3 and 1 or 0
+        reply(nil, { uri = uri, range = range(row, 0) })
+      elseif params.position.line == 1 and not cycle then
+        reply(nil, { { uri = uri, name = 'send', kind = 12, selectionRange = range(2, 4) } })
+      else
+        reply(nil, {})
+      end
+      return true
+    end
+    require('reading.python_calls').recover(0, client, 'emit', function() return true end, function(items, paths)
+      result = items
+      if not cycle then
+        assert(#paths[1] == 2 and paths[1][1].text == 'emit = copy' and paths[1][2].text == 'copy = send')
+      end
+    end)
+    assert(queries == (cycle and 5 or 4))
+    return result
+  end
+  assert(chain(false)[1].name == 'send' and #chain(true) == 0)
 end
 
 local function check_positions()

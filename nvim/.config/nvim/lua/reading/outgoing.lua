@@ -32,6 +32,23 @@ local function node(client, symbol, parent, site_uri, stubs)
   return n
 end
 
+-- 别名可折叠、预览和跳转，但不算调用。真正的根节点仍向语言服务查询调用关系。
+local function attach_aliases(root, path)
+  if not path or #path == 0 then return root.key end
+  local keys, child = { root.key }, root
+  root.depth = #path
+  for i = #path, 1, -1 do
+    local hop = path[i]
+    local binding = { binding = hop, client = root.client, depth = i - 1, sites = {},
+      expanded = true, children = { child } }
+    child.alias_parent = binding
+    child = binding
+    keys[#keys + 1] = hop.key .. ':' .. hop.text
+  end
+  root.entry = child
+  return table.concat(keys, '|')
+end
+
 function M.format(item)
   local n = item.node or {}
   local pad = string.rep('  ', n.depth or 0)
@@ -48,7 +65,7 @@ function M.format(item)
     or (n.children and #n.children == 0) and '·' or '▸'
   local stub = not n.native and (file:match('%.pyi$') or file:match('%.d%.[mc]?ts$') or n.runtime_key
     or item.file:match('^/usr/include/.*%.h$') or item.file:find('/lua_ls/meta/', 1, true))
-  local prefix = item.origin and (stub and '聲明' or '定義') or '  '
+  local prefix = n.binding and '別名' or item.origin and (stub and '聲明' or '定義') or '  '
   local width = item.name_width or math.min(21, math.floor(vim.o.columns / 5))
   local gap = string.rep(' ', math.max(1, width - fn.strdisplaywidth(pad .. item.name)))
   local count = n.sites and #n.sites or 0
@@ -64,8 +81,9 @@ function M.format(item)
     end }
   end
   return {
-    { prefix .. pad .. (item.origin and ' ' or '↳ ') .. arrow .. ' ', item.origin and 'DiagnosticOk' or 'Comment' },
-    { item.name .. gap, 'Function' },
+    { prefix .. pad .. (item.origin and ' ' or '↳ ') .. arrow .. ' ',
+      n.binding and 'DiagnosticWarn' or item.origin and 'DiagnosticOk' or 'Comment' },
+    { item.name .. gap, n.binding and 'SnacksPickerFile' or 'Function' },
     { file .. ':' .. item.pos[1], item.origin and 'DiagnosticInfo' or 'SnacksPickerFile' },
     { count > 0 and ('  ×%d'):format(count) or '', 'DiagnosticHint' },
     suffix,
@@ -78,7 +96,18 @@ local function location(n, tree)
   end
   if n.native then return vim.tbl_extend('force', {}, n.native) end
   local lsp = require('snacks.picker.source.lsp')
-  local item = lsp.results_to_items(n.client, { n.implementation or n.symbol })[1]
+  local item
+  if n.binding then
+    item = lsp.add_loc({ name = n.binding.text }, n.binding, n.client)
+  else
+    local symbol = n.implementation or n.symbol
+    item = lsp.results_to_items(n.client, { symbol })[1]
+    -- 同名下游方法带上声明类，区分别名、同名方法和递归。
+    if tree.alias_names and (n.entry or tree.alias_names[item.name]) then
+      local owner = (symbol.detail or ''):match('^class (%S+)')
+      if owner then item.name = owner .. '.' .. item.name end
+    end
+  end
   item.text = item.name .. ' ' .. fn.fnamemodify(item.file, ':t')
   local buf = fn.bufnr(item.file)
   if buf > 0 and api.nvim_buf_is_loaded(buf) then item.buf = buf end
@@ -86,16 +115,15 @@ local function location(n, tree)
 end
 
 local function flatten(tree)
-  local items = {}
+  local items, candidates, width = {}, {}, 0
   local function visit(n)
     local item = location(n, tree)
-    if n.alias then
-      local owner = (n.symbol.detail or ''):match('^class (%S+)')
-      item.name = n.alias .. ' → ' .. (owner and owner .. '.' or '') .. item.name
-      item.text = item.name .. ' ' .. fn.fnamemodify(item.file, ':t')
-    end
     if tree.project and n.parent and not ui.inside(item.file, tree.root) then return end
     item.node, item.origin = n, not n.parent
+    if item.origin and tree.alias_names then
+      candidates[#candidates + 1] = item
+      width = math.max(width, fn.strdisplaywidth(item.name) + 2 * n.depth)
+    end
     if n.parent and tree.incoming and not n.native and #n.sites > 0 then
       item.incoming = true
       -- 像原来的 ri 一样直接定位调用行，展开时仍使用调用者的函数定义。
@@ -109,15 +137,7 @@ local function flatten(tree)
       for _, child in ipairs(n.children or {}) do visit(child) end
     end
   end
-  local candidates, width = {}, 0
-  for _, root in ipairs(tree.roots) do
-    local index = #items + 1
-    visit(root)
-    if tree.choices then
-      candidates[#candidates + 1] = items[index]
-      width = math.max(width, fn.strdisplaywidth(items[index].name))
-    end
-  end
+  for _, root in ipairs(tree.roots) do visit(root.entry or root) end
   for _, item in ipairs(candidates) do item.name_width = width + 2 end
   return items
 end
@@ -382,7 +402,7 @@ local function show(tree, picker)
     local n = item.node
     if item.site or n.show_sites then n.show_sites = false
     elseif n.expanded then n.expanded = false
-    elseif n.parent then n = n.parent end
+    else n = n.parent or n.alias_parent or n end
     ui.refresh(p, n)
   end
   local function sites(p, item)
@@ -397,7 +417,7 @@ local function show(tree, picker)
   local function scope(p)
     tree.project = not tree.project
     p.title = title()
-    ui.refresh(p, tree.roots[1])
+    ui.refresh(p, tree.roots[1].entry or tree.roots[1])
   end
   local win = ui.keys({ ['<c-l>'] = 'expand_call', ['<c-h>'] = 'collapse_call',
     ['<Right>'] = 'expand_call', ['<Left>'] = 'collapse_call',
@@ -420,7 +440,7 @@ local function show(tree, picker)
   })
   if p then
     tree.picker = p
-    if tree.selected then ui.refresh(p, tree.selected) end
+    if tree.selected or tree.roots[1].entry then ui.refresh(p, tree.selected or tree.roots[1]) end
     if tree.choices then return end
     for _, n in ipairs(tree.roots) do
       if not n.children and not n.loading then expand(tree, n, p) end
@@ -432,17 +452,23 @@ local function open(buf, title, active, picker, incoming, source, interpreter, r
   local function prepared(results)
     if not active() then return end
     local roots, keys = {}, { buf, api.nvim_buf_get_changedtick(buf), interpreter or '', source and source.version or '' }
+    local alias_names
     for id, response in pairs(results) do
       local client = vim.lsp.get_client_by_id(id)
       if client and type(response.result) == 'table' then
         local seen, stubs = {}, {}
-        for _, symbol in ipairs(response.result) do
+        for i, symbol in ipairs(response.result) do
           local root = node(client, symbol, nil, nil, stubs)
-          root.alias = response.alias
-          if not seen[root.key] then
+          local path = response.paths and response.paths[i]
+          local key = attach_aliases(root, path)
+          if not seen[key] then
+            if root.entry then
+              alias_names = alias_names or {}
+              for _, hop in ipairs(path) do alias_names[hop.name] = true end
+            end
             roots[#roots + 1] = root
-            keys[#keys + 1] = id .. ':' .. (root.alias or '') .. ':' .. root.key
-            seen[root.key] = true
+            keys[#keys + 1] = id .. ':' .. key
+            seen[key] = true
           end
         end
       end
@@ -454,8 +480,8 @@ local function open(buf, title, active, picker, incoming, source, interpreter, r
     if not tree or tree.retry or tree.key ~= key or vim.iter(tree.roots):any(function(n) return n.declined end) then
       local root = vim.fs.root(buf, '.git') or vim.fs.dirname(api.nvim_buf_get_name(buf))
       tree = { key = key, title = title, buf = buf, root = root, roots = roots, incoming = incoming,
-        source = source, runtime = runtime, lua_client = lua_client }
-      if #roots > 1 and roots[1].alias then
+        source = source, runtime = runtime, lua_client = lua_client, alias_names = alias_names }
+      if #roots > 1 and alias_names then
         tree.choices = true
         tree.title = title .. ' · ' .. #roots .. ' 個候選'
         table.sort(roots, function(a, b)
@@ -479,8 +505,8 @@ local function open(buf, title, active, picker, incoming, source, interpreter, r
         and (not symbol or symbol.kind == vim.lsp.protocol.SymbolKind.Module) then
         local name = symbol and symbol.name or fn.expand('<cword>')
         if name == '' then return prepared(results) end
-        return python.recover(buf, client, name, active, function(symbols, alias)
-          response.result, response.alias = symbols, alias
+        return python.recover(buf, client, name, active, function(symbols, paths)
+          response.result, response.paths = symbols, paths
           prepared(results)
         end)
       end

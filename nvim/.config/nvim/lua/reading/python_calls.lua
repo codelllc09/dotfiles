@@ -22,7 +22,8 @@ local function alias_target(line, first, last, encoding)
   while right and right:type() == 'attribute' do right = right:field('object')[1] end
   if not right or right:type() ~= 'identifier' or not target then return end
   local _, col = target:start()
-  return { name = vim.treesitter.get_node_text(target, line), character = vim.str_utfindex(line, encoding, col) }
+  return { name = vim.treesitter.get_node_text(target, line), character = vim.str_utfindex(line, encoding, col),
+    text = vim.treesitter.get_node_text(assign, line) }
 end
 
 -- Pyright 对重导出的名字有时会把导入语句的列号配给调用者的文件。
@@ -55,7 +56,11 @@ end
 -- 连续别名串行处理。候选不全、循环或超出预算时保留原始定义列表。
 function M.recover(buf, client, name, active, done)
   local encoding = client.offset_encoding
-  local symbols, queue, seen = {}, {}, {}
+  local symbols, paths, queue = {}, {}, {}
+  local function add(symbol, path)
+    symbols[#symbols + 1] = symbol
+    paths[#symbols] = path
+  end
   local function request(method, params, handle)
     if not active() then return end
     local sent = client:request('textDocument/' .. method, params, function(err, result)
@@ -66,21 +71,25 @@ function M.recover(buf, client, name, active, done)
     if not sent then done({}) end
   end
   local step
-  local function definitions(params, word)
+  local function definitions(params, word, path)
     request('definition', params, function(locations)
       if locations.uri then locations = { locations } end
       if #locations == 0 then return done({}) end
+      local seen = {}
       for _, loc in ipairs(locations) do
         local uri, range = loc.targetUri or loc.uri, loc.targetSelectionRange or loc.range
         local kind, target = M.definition(uri, range, word, encoding, true)
         if kind then
-          symbols[#symbols + 1] = { name = word, kind = kind, uri = uri, range = range, selectionRange = range }
+          add({ name = word, kind = kind, uri = uri, range = range, selectionRange = range }, path)
         elseif target then
-          local key = table.concat({ uri, range.start.line, target.character }, ':')
+          local key = table.concat({ uri, range.start.line, range.start.character }, ':')
           if not seen[key] then
-            if #queue >= 8 then return done({}) end
+            -- 不同分支可能经过同一个别名，只在当前路径中判环。
+            if #queue >= 8 or vim.iter(path):any(function(hop) return hop.key == key end) then return done({}) end
             seen[key] = true
-            queue[#queue + 1] = { word = target.name, params = {
+            local chain = vim.list_slice(path)
+            chain[#chain + 1] = { key = key, uri = uri, range = range, name = word, text = target.text }
+            queue[#queue + 1] = { word = target.name, path = chain, params = {
               textDocument = { uri = uri }, position = { line = range.start.line, character = target.character },
             } }
           end
@@ -95,19 +104,19 @@ function M.recover(buf, client, name, active, done)
   step = function()
     index = index + 1
     local next_alias = queue[index]
-    if not next_alias then return done(symbols, #queue > 0 and name or nil) end
+    if not next_alias then return done(symbols, paths) end
     request('prepareCallHierarchy', next_alias.params, function(items)
       if #items == 0 or items[1].kind == kinds.Module then
-        return definitions(next_alias.params, next_alias.word)
+        return definitions(next_alias.params, next_alias.word, next_alias.path)
       end
       for _, item in ipairs(items) do
         if not M.definition(item.uri, item.selectionRange, item.name, encoding) then return done({}) end
-        symbols[#symbols + 1] = item
+        add(item, next_alias.path)
       end
       step()
     end)
   end
-  definitions(vim.lsp.util.make_position_params(0, encoding), name)
+  definitions(vim.lsp.util.make_position_params(0, encoding), name, {})
 end
 
 return M
