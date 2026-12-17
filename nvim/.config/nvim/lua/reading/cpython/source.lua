@@ -1,66 +1,113 @@
--- 固定一版参考源码。目录为空时先询问，仅下载清单中的公开文件，不传项目内容。
-local fn, uv = vim.fn, vim.uv
-local M = { version = '3.15.2' }
-M.root = fn.stdpath('cache') .. '/reading/cpython/v' .. M.version .. '/'
-local hashes = {
-  ['Objects/listobject.c'] = 'b82c7d7e4741ebd2fdb83b68d99ecbbda9f4df59e7f00be13b2812901d1d4753',
-  ['Python/bltinmodule.c'] = 'ea1d99faf2b7dbf67365624e31662bea10eebdc4be9ad8e033a88e96df538408',
-  ['Objects/abstract.c'] = '000c079b34d6d9a6074cead81c04ab3e46e3682942acdce6786096bc43fc6b41',
-  ['Objects/longobject.c'] = '5b5b37acd04a898fd70ac747da13cf208e8727f984d88ad340bc6fa126abd530',
-  ['Include/internal/pycore_list.h'] = 'f983d9e693f55b17ac14e1cedcb9b09f0e31502071c0295b61984d883841ff47',
-  ['Include/refcount.h'] = 'c22db293ec4f6ed026fd9cc2c43d58381530ef1a9d2834f248ea33f28c76ad07',
-  ['Python/errors.c'] = '16985f15e0834108a4c6dfbdf0f1fd1986a76a4fe447e5d642f0a4fc0b99eb5e',
-}
+-- 同一补丁版本共享一份只读索引；不同调用树、下载回调各自持有版本对象。
+local fn = vim.fn
+local M = {}
+local directory = vim.fs.dirname(debug.getinfo(1, 'S').source:sub(2))
+local cache = fn.stdpath('cache') .. '/reading/cpython'
+local versions = setmetatable({}, { __mode = 'v' })
+local Index = {}
+Index.__index = Index
 
-local function save(file, data)
-  local path = M.root .. file
-  if fn.sha256(data) ~= hashes[file] then return false end
-  if not pcall(fn.mkdir, vim.fs.dirname(path), 'p', 448) then return false end
-  local fd, tmp = uv.fs_mkstemp(path .. '.XXXXXX')
-  if not fd then return false end
-  local n = uv.fs_write(fd, data, 0)
-  local closed = uv.fs_close(fd)
-  if closed and n == #data and uv.fs_chmod(tmp, 292) and uv.fs_rename(tmp, path) then return true end
-  uv.fs_unlink(tmp)
-  return false
+function M.for_version(version)
+  if type(version) ~= 'string' then return end
+  local suffix = version:match('^3%.%d+%.%d+(.*)$')
+  if not suffix or (suffix ~= '' and not suffix:match('^[ab]%d+$') and not suffix:match('^rc%d+$')) then return end
+  local index = versions[version]
+  if not index then
+    index = setmetatable({ version = version, root = cache .. '/v' .. version .. '-index-1/' }, Index)
+    versions[version] = index
+  end
+  return index
 end
 
-local downloading = false
-function M.prepare(done)
-  local missing = {}
-  for file, digest in pairs(hashes) do
-    local path = M.root .. file
-    if fn.filereadable(path) == 0 or fn.sha256(table.concat(fn.readfile(path, 'b'), '\n')) ~= digest then
-      missing[#missing + 1] = file
+-- 运行工具的解释器与被查阅的解释器无关，避免老项目缺少 tomllib 等依赖。
+local python = fn.expand('~/.virtualenvs/main/bin/python')
+if fn.executable(python) == 0 then python = 'python3' end
+
+function M.for_buffer(buf, client, done)
+  local config = client.config or {}
+  local settings = (client.settings or {}).python or (config.settings or {}).python or {}
+  local root = client.root_dir or config.root_dir
+  if type(root) ~= 'string' then root = vim.fs.root(buf, { 'pyproject.toml', 'pyrightconfig.json', '.venv', '.git' }) end
+  local context = {
+    directory = vim.fs.dirname(vim.api.nvim_buf_get_name(buf)), root = root,
+    pythonPath = settings.pythonPath, venvPath = settings.venvPath,
+  }
+  local function finish(result)
+    if result.code == 0 then
+      local ok, info = pcall(vim.json.decode, result.stdout)
+      if ok and type(info) == 'table' then return done(M.for_version(info.version), info.path) end
     end
+    done(nil)
   end
-  if #missing == 0 then return done(true) end
-  if downloading then
-    vim.notify('正在缓存 CPython 源码，请稍后再查')
+  local ok = pcall(vim.system, { python, '-I', '-S', directory .. '/environment.py' }, {
+    stdin = vim.json.encode(context), env = config.cmd_env, timeout = 3000,
+  }, vim.schedule_wrap(finish))
+  if not ok then done(nil) end
+end
+
+local function read(self, file)
+  local path = self.root .. file .. '.json'
+  if fn.filereadable(path) == 0 then return end
+  local ok, data = pcall(function() return vim.json.decode(table.concat(fn.readfile(path), '\n')) end)
+  if ok and type(data) == 'table' and next(data) then return data end
+end
+
+function Index:ready()
+  self.exports = self.exports or read(self, 'exports')
+  return self.exports ~= nil
+end
+
+local function valid(self, file)
+  return type(file) == 'string' and file:match('^%w+/.+%.[ch]$') and not file:find('..', 1, true)
+    and fn.filereadable(self.root .. file) == 1
+end
+
+function Index:lookup(key, constructor)
+  if not self:ready() then return end
+  local exports = self.exports
+  local entry = constructor and (exports[key .. '.__init__'] or exports[key .. '.__new__']) or exports[key]
+  if type(entry) == 'table' and not entry.unavailable and valid(self, entry.file)
+    and type(entry.impl) == 'string' and type(entry.row) == 'number' and type(entry.col) == 'number'
+    and type(entry.last) == 'number' and entry.row > 0 and entry.last >= entry.row then return entry end
+end
+
+-- 同名静态函数优先匹配当前编译单元。其他重名目标不猜，保留调用处。
+function Index:definition(name, file, buckets)
+  local letter = name:sub(1, 1):lower()
+  buckets[letter] = buckets[letter] or read(self, 'symbols-' .. letter) or {}
+  local locations = vim.tbl_filter(function(loc) return not loc[5] or loc[1] == file end, buckets[letter][name] or {})
+  local same = vim.tbl_filter(function(loc) return loc[1] == file end, locations)
+  local loc = #same == 1 and same[1] or #locations == 1 and locations[1]
+  if loc and valid(self, loc[1]) then return self.root .. loc[1], { loc[2], loc[3] } end
+end
+
+function Index:prepare(done)
+  if self:ready() then return done(true) end
+  if self.pending then return table.insert(self.pending, done) end
+  if fn.isdirectory(self.root) == 1 then
+    vim.notify('CPython 索引損壞，請移走目錄後重試：' .. self.root, vim.log.levels.WARN)
     return done(false)
   end
-  local msg = ('下载 CPython %s 参考源码到本机？\n来自 GitHub 的 python/cpython，约 620 KB，仅下载和校验源码。'):format(M.version)
-  if fn.executable('curl') == 0 or fn.confirm(msg, '&Yes 下载\n&No 只看声明', 2) ~= 1 then
+  if fn.executable('curl') == 0 or fn.executable(python) == 0 then
+    vim.notify('建立 CPython 索引需要 curl 和 Python 3.11+', vim.log.levels.WARN)
     return done(false)
   end
-  downloading = true
-  vim.notify('正在缓存 CPython ' .. M.version .. ' 参考源码…')
-  local function next_file()
-    local file = table.remove(missing)
-    if not file then
-      downloading = false
-      return done(true)
+  self.pending = { done }
+  local message = '正在下載 CPython ' .. self.version .. ' 源碼並建立索引…'
+  vim.api.nvim_echo({ { message, 'MoreMsg' } }, false, {})
+  local function finish(result)
+    local callbacks = self.pending
+    self.pending = nil
+    local ready = result.code == 0 and self:ready()
+    if not ready then
+      vim.notify('CPython ' .. self.version .. ' 下載、校驗或索引失敗，改看聲明', vim.log.levels.WARN)
+    else
+      vim.api.nvim_echo({ { 'CPython ' .. self.version .. ' 索引已就緒', 'MoreMsg' } }, false, {})
     end
-    local url = 'https://raw.githubusercontent.com/python/cpython/v' .. M.version .. '/' .. file
-    vim.system({ 'curl', '--disable', '--proto', '=https', '--max-filesize', '512000',
-      '-fsS', '--connect-timeout', '6', '--max-time', '20', url }, {}, vim.schedule_wrap(function(result)
-      if result.code == 0 and save(file, result.stdout) then return next_file() end
-      downloading = false
-      vim.notify('下载或校验失败，改看类型声明：' .. file, vim.log.levels.WARN)
-      done(false)
-    end))
+    for _, cb in ipairs(callbacks) do cb(ready) end
   end
-  next_file()
+  local ok = pcall(vim.system, { python, '-I', '-S', directory .. '/index.py', cache, self.version }, {}, vim.schedule_wrap(finish))
+  if not ok then finish({ code = -1 }) end
 end
 
 return M

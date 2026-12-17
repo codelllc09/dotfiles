@@ -46,6 +46,13 @@ end
 
 function M.preview(ctx)
   M.clear_match(ctx.win)
+  -- LSP 坐标以未保存的内容为准。仅复用完全匹配的已加载文件，不创建缓冲区。
+  if not ctx.item.buf and ctx.item.file then
+    local path = require('snacks.picker.util').path(ctx.item)
+    local buf = vim.fn.bufnr(path)
+    if buf > 0 and vim.api.nvim_buf_is_loaded(buf) and vim.bo[buf].buftype == ''
+      and vim.api.nvim_buf_get_name(buf) == path then ctx.item.buf = buf end
+  end
   require('snacks.picker.preview').file(ctx)
   local first, last = ctx.item.pos, ctx.item.end_pos
   if last and first and first[1] == last[1] and last[2] > first[2] then

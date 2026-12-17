@@ -112,11 +112,11 @@ function M.jump(step, writes, times)
         elseif step > 0 and m.row == pos[1] and m.col <= pos[2] then before = before + 1 end
       end
     end
-    if #targets == 0 then return vim.notify(writes and '语言服务未标出写入位置' or '当前文件没有引用') end
+    if #targets == 0 then return vim.notify(writes and '語言服務未標出寫入位置' or '當前文件沒有引用') end
     local at = step > 0 and before + count or before + 1 - count
     local dest = targets[(at - 1) % #targets + 1]
     if dest.row == pos[1] and dest.col <= pos[2] and pos[2] < dest.stop then
-      if #targets == 1 then vim.notify(writes and '这里是唯一写入点' or '这里是唯一引用') end
+      if #targets == 1 then vim.notify(writes and '這裏是唯一寫入點' or '這裏是唯一引用') end
       return
     end
     vim.cmd("normal! m'")
@@ -126,13 +126,13 @@ function M.jump(step, writes, times)
   local saved = lookup(buf, pos)
   if saved then return go(saved) end
   local client = vim.lsp.get_clients({ bufnr = buf, method = 'textDocument/documentHighlight' })[1]
-  if not client then return vim.notify('当前文件没有可用的语义高亮，试试空格 rf') end
+  if not client then return vim.notify('當前文件沒有可用的語義高亮，試試空格 rf') end
   local params = vim.lsp.util.make_position_params(win, client.offset_encoding)
   client:request('textDocument/documentHighlight', params, function(err, marks)
     if token ~= jump_id or api.nvim_get_current_win() ~= win or api.nvim_get_current_buf() ~= buf
       or vim.fn.mode() ~= 'n' or api.nvim_buf_get_changedtick(buf) ~= tick
       or not vim.deep_equal(pos, api.nvim_win_get_cursor(win)) then return end
-    if err then return vim.notify('无法获取当前符号的引用') end
+    if err then return vim.notify('無法獲取當前符號的引用') end
     go(ranges(buf, marks or {}, client.offset_encoding))
   end, buf)
 end
@@ -168,7 +168,7 @@ end
 function M.toggle()
   enabled = not enabled
   moved()
-  vim.notify(enabled and '读写高亮已开启' or '读写高亮已关闭')
+  vim.notify(enabled and '讀寫高亮已開啓' or '讀寫高亮已關閉')
 end
 
 function M.setup(navigate)
@@ -193,9 +193,9 @@ function M.setup(navigate)
         vim.keymap.set('n', key, function()
           local step, count = direction[2], vim.v.count1
           if not navigate then return M.jump(step, writes) end
-          navigate(function() M.jump(step, writes, count) end, '引用跳转', 'documentHighlight')
+          navigate(function() M.jump(step, writes, count) end, '引用跳轉', 'documentHighlight')
         end,
-          { desc = direction[3] .. (writes and '处写入' or '处引用') })
+          { desc = direction[3] .. (writes and '處寫入' or '處引用') })
       end
     end
   end

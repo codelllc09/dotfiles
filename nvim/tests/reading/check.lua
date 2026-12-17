@@ -20,7 +20,12 @@ end
 
 local function check_builtin_calls()
   local cp = require('reading.cpython')
-  local source = require('reading.cpython.source')
+  local sources = require('reading.cpython.source')
+  local source = sources.for_version('3.10.9')
+  local other = sources.for_version('3.10.10')
+  assert(source == sources.for_version('3.10.9') and source.root ~= other.root)
+  assert(not sources.for_version('3.10') and not sources.for_version('3.10.9/..'))
+  assert(sources.for_version('3.19.0rc1'))
   local function write(file, lines)
     fn.mkdir(vim.fs.dirname(file), 'p')
     assert(fn.writefile(lines, file) == 0)
@@ -29,48 +34,72 @@ local function check_builtin_calls()
   local stub = write(dir .. '/typeshed-fallback/stdlib/builtins.pyi', {
     'class bytearray:', '    def append(self, x): ...',
     'class list(Sequence):', '    def append(self, x): ...', 'def len(x): ...',
+    'class set(MutableSet):', '    def add(self, x): ...',
+    'class dict(Mapping):', '    def get(self, key): ...', '    def add(self, x): ...',
   })
   local function resolve(name, row, uri)
     return cp.resolve({ name = name, uri = uri or stub, selectionRange = { start = { line = row - 1 } } })
   end
-  assert(not resolve('append', 2))
+  assert(resolve('append', 2).key == 'builtins.bytearray.append')
   assert(not resolve('len', 1, write(dir .. '/example.py', { 'def len(x): return 0' })))
   assert(resolve('append', 4).name == 'list.append')
-  local entry = resolve('len', 5)
-  assert(entry.impl == 'builtin_len')
-  local ready
-  fn.confirm = function() return 2 end
-  source.prepare(function(ok) ready = ok end)
-  assert(ready == false)
+  assert(resolve('add', 7).name == 'set.add' and resolve('get', 9).name == 'dict.get')
+  assert(not resolve('add', 9))
+  assert(not resolve('add', 2, write(dir .. '/builtins.pyi', { 'class set:', '    def add(self): ...' })))
+  local symbol = resolve('len', 5)
+  -- 模拟下载进程，确认只构建请求的版本，并发查询和缓存命中都不会重复下载。
+  local system, finish = vim.system, nil
+  local requests, ready = 0, 0
+  vim.system = function(argv, _, callback)
+    requests, finish = requests + 1, callback
+    assert(argv[#argv] == source.version and argv[#argv - 2]:match('index%.py$'))
+  end
+  local function loaded(ok) assert(ok); ready = ready + 1 end
+  source:prepare(loaded)
+  source:prepare(loaded)
+  assert(requests == 1 and ready == 0 and not other:ready())
 
   -- 特意用小型替身验证调用是从语法树提取的，不能把注释和字符串算进去。
+  local entry = { file = 'Python/bltinmodule.c', impl = 'builtin_len', row = 2, col = 0, last = 9 }
+  write(source.root .. 'exports.json', { vim.json.encode({ [symbol.key] = entry }) })
   write(source.root .. entry.file, {
     'int', 'builtin_len(void)', '/*[clinic end generated code: test]*/', '{',
     '    /* ignore_me(); */', '    const char *s = "fake()";',
     '    assert(check());', '    return outer(inner());', '}',
   })
-  local calls = cp.items(entry)
+  finish({ code = 0 })
+  assert(vim.wait(500, function() return ready == 2 end))
+  source:prepare(loaded)
+  vim.system = system
+  assert(requests == 1 and ready == 3)
+  assert(not cp.cached(source, resolve('add', 10)))
+  assert(cp.cached(source, symbol).pos[1] == 2)
+  assert(not cp.cached(other, symbol))
+  local calls = cp.items(source, symbol, entry)
   local origin = table.remove(calls, 1)
   assert(origin.origin and origin.name == 'len' and origin.file == source.root .. entry.file)
   assert(origin.pos[1] == 2 and origin.preview.extmarks[1].row == 2)
   local format = require('reading.outgoing').format
-  assert(format(origin)[1][1]:find('定义') and format(origin)[3][1] == 'bltinmodule.c:2')
+  assert(format(origin)[1][1]:find('定義') and format(origin)[3][1] == 'bltinmodule.c:2')
   assert(format(calls[1])[1][1]:find('↳'))
   local stub_item = { name = 'len', file = 'builtins.pyi', pos = { 5, 0 }, origin = true }
-  assert(format(stub_item)[1][1]:find('声明'))
-  assert(#calls == 3 and calls[1].name == 'check' and calls[1].note == '仅断言')
+  assert(format(stub_item)[1][1]:find('聲明'))
+  assert(#calls == 3 and calls[1].name == 'check' and calls[1].note == '僅斷言 · 調用處')
   assert(calls[2].name == 'outer' and calls[3].name == 'inner' and calls[3].line == 8)
   local preview = calls[3].preview
   local mark = preview.extmarks[1]
   local line = vim.split(preview.text, '\n')[mark.row]
   assert(line:sub(mark.col + 1, mark.end_col) == 'inner')
+  write(source.root .. entry.file, { 'int', 'builtin_len(void)' })
+  assert(#cp.items(source, symbol, source:lookup(symbol.key)) == 0)
+  assert(not cp.cached(source, symbol))
 end
 
 local function check_positions()
   local refs = require('reading.references')
-  assert(refs.category('/repo/lib.py', '/repo') == '项目')
-  assert(refs.category('/repo/sub/tests/lib.py', '/repo') == '测试')
-  assert(refs.category('/repo/src/app.spec.ts', '/repo') == '测试')
+  assert(refs.category('/repo/lib.py', '/repo') == '項目')
+  assert(refs.category('/repo/sub/tests/lib.py', '/repo') == '測試')
+  assert(refs.category('/repo/src/app.spec.ts', '/repo') == '測試')
   assert(refs.category('/repo-other/lib.py', '/repo') == '外部')
   local file = dir .. '/calls.py'
   fn.writefile({ '名字 = len(a) - len(b)' }, file)
@@ -80,6 +109,13 @@ local function check_positions()
   local n = { client = { offset_encoding = 'utf-16' }, site_uri = vim.uri_from_fname(file),
     sites = { range(5), range(14) } }
   local tree = require('reading.outgoing')
+  local target = { uri = n.site_uri, selectionRange = range(5) }
+  local parent = { client = n.client, depth = 0, symbol = target }
+  for _, incoming in ipairs({ true, false }) do
+    local edge = { to = target, from = target, fromRanges = { range(5), range(5), range(14) } }
+    local children = tree.children(parent, { edge, edge }, incoming)
+    assert(#children == 1 and #children[1].sites == 2)
+  end
   local rows = tree.locations(n)
   assert(#rows == 2 and rows[1].pos[2] == 9 and rows[2].pos[2] == 18)
   assert(tree.format(rows[2])[2][1]:find('calls.py:1:15') and tree.format(rows[2])[4][1] == 'len')
@@ -114,8 +150,8 @@ local function check()
   vim.o.lines = 20 -- 本屏只包含 lookup 的文档字符串和注释块
   require('reading').setup()
   assert(fn.maparg(' rd', 'n', false, true).desc == '值到哪去')
-  assert(fn.maparg(' ru', 'n', false, true).desc == '值从哪来')
-  assert(fn.maparg(' ro', 'n', false, true).desc == '它调用谁')
+  assert(fn.maparg(' ru', 'n', false, true).desc == '值從哪來')
+  assert(fn.maparg(' ro', 'n', false, true).desc == '它調用誰')
   local file = dir .. '/profile.py'
   fn.writefile(fn.readfile('tests/reading/profile.py'), file)
   vim.cmd.edit(file)
@@ -134,6 +170,7 @@ local function check()
   assert(not sent)
   fn.confirm = function() return 1 end
   keys(' rv')
+  assert(prompt:find('繁体中文'))
   assert(vim.deep_equal(vim.json.decode(sent), {
     'Return a cached score, or -1 on a miss.',
     'A cached zero is a valid result.\nOnly None means that the key was not found.',
@@ -179,7 +216,7 @@ local function check()
   keys('6G rr')
   local redo = vim.json.decode(sent)
   assert(redo.source:find('A cached zero') and redo.previous == '0 也是“有效”结果。')
-  assert(prompt:find('别扭') and prompt:find('误译'))
+  assert(prompt:find('别扭') and prompt:find('误译') and prompt:find('繁体中文'))
   assert(#marks() == 3 and translation(marks()[3]) == redo.previous)
   local notify, warning = vim.notify
   vim.notify = function(msg) warning = msg end
@@ -206,15 +243,76 @@ local function check()
   reply({ code = 0, stdout = '["迟到的回复"]' })
   keys(' re')
   assert(sent:find('def lookup') and not sent:find('scores'))
+  assert(prompt:find('summary') and prompt:find('steps'))
   reply({ code = 0, stdout = '只排除 None。' })
   assert(vim.wait(300, function() return #marks() == 1 and marks()[1][4].virt_lines ~= nil end))
   keys(' rr')
   redo = vim.json.decode(sent)
   assert(redo.source:find('def lookup') and redo.previous == '只排除 None。')
-  assert(prompt:find('不对') and prompt:find('不够清楚'))
+  assert(prompt:find('不对') and prompt:find('不够清楚') and prompt:find('steps'))
+  assert(prompt:find('繁体中文'))
   reply({ code = 0, stdout = '只有 None 才触发回退，0 会原样返回。' })
   assert(vim.wait(300, function() return #marks() == 1 end))
-  assert(marks()[1][4].virt_lines[1][2][1]:find('原样返回'))
+  local function rendered()
+    local lines = marks()[1][4].virt_lines
+    return vim.tbl_map(function(line)
+      return table.concat(vim.tbl_map(function(part) return part[1] end, line))
+    end, lines)
+  end
+  assert(rendered()[1]:find('原样返回'))
+  keys(' rc')
+
+  -- 原地解释按块着色，窄屏重排只用内存中的结果，重做失败保留原版。
+  local explanation = {
+    summary = '按分数生成排行榜。',
+    steps = {
+      { title = '排名', detail = '同分玩家并列，下一个名次按位置计算。' },
+      { title = '截取榜单', detail = '遇到 `rank > limit` 时停止。' },
+    },
+    note = '分数为 `-1` 的玩家列入 `missing`。',
+    example = '第 2 名并列时，前两名可以包含三人。',
+  }
+  keys('19G0fL re')
+  assert(sent:find('class Leaderboard') and sent:find('def report'))
+  reply({ code = 0, stdout = '```json\n' .. vim.json.encode(explanation) .. '\n```' })
+  assert(vim.wait(300, function() return marks()[1][4].virt_lines ~= nil end))
+  local wide = rendered()
+  assert(#wide == 5 and wide[1]:find('概覽') and wide[2]:find('01') and wide[3]:find('02'))
+  assert(wide[4]:find('注意') and wide[5]:find('示例') and not table.concat(wide):find('`'))
+  local function code_highlighted()
+    for _, line in ipairs(marks()[1][4].virt_lines) do
+      for _, chunk in ipairs(line) do
+        if chunk[1] == 'rank > limit' and chunk[2] == 'ReadingExplainCode' then return true end
+      end
+    end
+  end
+  assert(code_highlighted())
+  sent = nil
+  vim.cmd('rightbelow 32vsplit')
+  api.nvim_exec_autocmds('WinResized', {})
+  assert(vim.wait(300, function() return #rendered() > #wide end))
+  assert(code_highlighted())
+  for _, line in ipairs(rendered()) do assert(fn.strwidth(line) <= 32, line) end
+  vim.cmd.only()
+  api.nvim_exec_autocmds('WinResized', {})
+  assert(vim.wait(300, function() return vim.deep_equal(rendered(), wide) end))
+  keys(' re')
+  assert(#marks() == 0)
+  keys(' re')
+  assert(not sent and vim.deep_equal(rendered(), wide))
+  keys(' rr')
+  assert(vim.deep_equal(vim.json.decode(sent).previous, explanation))
+  warning, vim.notify = nil, function(msg) warning = msg end
+  reply({ code = 0, stdout = '{"summary":"损坏的回复"' })
+  assert(vim.wait(300, function() return warning ~= nil end))
+  vim.notify = notify
+  assert(warning:find('格式') and vim.deep_equal(rendered(), wide))
+  keys(' rc')
+  keys('58GVj re')
+  assert(sent:find('rank > limit') and sent:find('break') and not sent:find('def report'))
+  reply({ code = 0, stdout = '{"summary":"一旦超过名次上限就退出循环。"}' })
+  assert(vim.wait(300, function() return marks()[1][4].virt_lines ~= nil end))
+  assert(#rendered() == 1 and rendered()[1]:find('退出循环'))
   assert(#files() == 2) -- 解释不写入磁盘
   assert(not vim.bo.modified)
   keys(' rc')
@@ -283,6 +381,7 @@ local function check()
   keys('6G rm')
   require('reading.bookmarks').list(function(_, _, opts)
     local p = { find = function() end }
+    assert(opts.format(opts.finder()[3])[1][1] == '默認  ')
     local first = opts.finder()[1]
     assert(first.label == '入口' and first.route == '主线')
     opts.actions.route(p)

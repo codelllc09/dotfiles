@@ -1,6 +1,7 @@
 -- 用实际配置和本机语言服务测试。在 nvim/ 下用该语言的 flow 样例启动。
 local api, fn = vim.api, vim.fn
 local buf = api.nvim_get_current_buf()
+local main = api.nvim_get_current_win()
 local lang = vim.bo[buf].filetype
 local base = lang == 'lua' and 14 or 9
 local last = lang == 'lua' and 19 or lang == 'c' and 15 or 14
@@ -22,11 +23,27 @@ local function place(row, word)
   return col
 end
 
+local function syntax_colors(win)
+  return api.nvim_win_call(win, function()
+    local colors = {}
+    for token, group in pairs(vim.opt_local.winhighlight:get()) do
+      if vim.startswith(group, 'ClassicVim') then colors[token] = group end
+    end
+    return colors
+  end)
+end
+
 local function picker()
+  local colors = syntax_colors(main)
+  assert(next(colors), '主窗口缺少语法配色')
   local p
   wait('列表', function()
     p = Snacks.picker.get()[1]
     return p and p:current() and not p:is_active()
+  end)
+  wait('预览配色', function()
+    local win = p.preview.win.win
+    return win and api.nvim_win_is_valid(win) and vim.deep_equal(colors, syntax_colors(win))
   end)
   return p
 end
@@ -46,6 +63,34 @@ local function hints()
     end
   end
   return table.concat(result, ' ')
+end
+
+local function preview_buffers()
+  local ui = require('reading.ui')
+  local scratch = api.nvim_create_buf(false, false)
+  local path = fn.tempname() .. '.py'
+  api.nvim_buf_set_name(scratch, path)
+  api.nvim_buf_set_lines(scratch, 0, -1, false, { 'def unsaved(): pass' })
+  local tick = api.nvim_buf_get_changedtick(scratch)
+  local items = {}
+  for _, file in ipairs({ 'flow.ts', 'flow.c', path }) do
+    items[#items + 1] = { file = fn.fnamemodify(file, ':p'), text = file, pos = { 1, 0 } }
+  end
+  local p = Snacks.picker.pick(nil, {
+    items = items, preview = ui.preview, format = 'file', matcher = { sort_empty = false }, layout = ui.layout('Test'),
+  })
+  wait('预览首个临时文件', function() return p.preview.item == items[1] end)
+  local first = p.preview.win.buf
+  p.list:view(2, 1, true)
+  wait('回收临时副本', function() return p.preview.item == items[2] and not api.nvim_buf_is_valid(first) end)
+  p.list:view(3, 1, true)
+  wait('预览未保存代码', function() return p.preview.win.buf == scratch end)
+  p.list:view(1, 1, true)
+  wait('切回代码预览', function() return p.preview.item == items[1] end)
+  p:close()
+  vim.wait(80)
+  assert(api.nvim_buf_get_changedtick(scratch) == tick and vim.bo[scratch].modified)
+  api.nvim_buf_delete(scratch, { force = true })
 end
 
 local function check()
@@ -101,7 +146,7 @@ local function check()
   local panel
   wait('文档侧栏', function()
     for _, win in ipairs(api.nvim_list_wins()) do
-      if vim.wo[win].winbar:find('跟随') then panel = win; return true end
+      if vim.wo[win].winbar:find('跟隨') then panel = win; return true end
     end
   end)
   local function doc()
@@ -111,7 +156,7 @@ local function check()
   place(last, 'checkout')
   wait('切换文档', function() return doc():find('Add a delivery fee') end)
   keys('<C-w>lf')
-  assert(vim.wo[panel].winbar:find('锁定'))
+  assert(vim.wo[panel].winbar:find('鎖定'))
   place(base, 'apply')
   vim.wait(510)
   assert(doc():find('Add a delivery fee'))
@@ -123,7 +168,7 @@ local function check()
   col = place(base + 2, 'total')
   keys(' ru')
   p = picker()
-  assert(p.title:find('值从哪来') and #p:items() >= 7)
+  assert(p.title:find('值從哪來') and #p:items() >= 7)
   p:action('fold')
   wait('收起来源', function() return #p:items() == 1 end)
   p:action('unfold')
@@ -140,6 +185,7 @@ local function check()
   p = picker()
   assert(p.title:find('值到哪去') and vim.iter(p:items()):any(function(it) return it.name == 'amount' end))
   p:close()
+  if lang == 'python' then preview_buffers() end
   assert(api.nvim_buf_get_changedtick(buf) == tick and not vim.bo[buf].modified)
 end
 

@@ -71,7 +71,7 @@ local function navigate(source, title, method)
     if symbol ~= '' then title = title .. ': ' .. symbol end
   end
   if vim.bo[buf].buftype ~= '' or vim.bo[buf].filetype == 'bigfile' then
-    return vim.notify('请在普通代码文件中查阅')
+    return vim.notify('請在普通代碼文件中查閱')
   end
   request = request + 1
   local token = request
@@ -107,16 +107,16 @@ local function navigate(source, title, method)
     end
     local starting = id and vim.lsp.get_client_by_id(id)
     if starting and not starting.initialized and remaining > 0 then
-      if remaining == 100 then vim.notify('正在启动 ' .. starting.name .. '…') end
+      if remaining == 100 then vim.notify('正在啓動 ' .. starting.name .. '…') end
       return vim.defer_fn(function() open(remaining - 1) end, 80)
     end
-    if type(source) == 'function' then return vim.notify('当前语言服务不支持' .. title) end
-    if source == 'lsp_symbols' then return picker('treesitter', '文件大纲 · 语法树') end
-    if method == 'workspace/symbol' then return vim.notify('当前语言服务不支持项目符号搜索，可用空格 g 搜索文本') end
-    if method == 'hover' then return vim.notify('当前语言服务未提供快速文档') end
-    if fn.expand('<cword>') == '' then return vim.notify('请把光标移到标识符上') end
+    if type(source) == 'function' then return vim.notify('當前語言服務不支持' .. title) end
+    if source == 'lsp_symbols' then return picker('treesitter', '文件大綱 · 語法樹') end
+    if method == 'workspace/symbol' then return vim.notify('當前語言服務不支持項目符號搜索，可用空格 g 搜索文本') end
+    if method == 'hover' then return vim.notify('當前語言服務未提供快速文檔') end
+    if fn.expand('<cword>') == '' then return vim.notify('請把光標移到標識符上') end
     local root = project_dir(buf, { '.git' })
-    picker('grep_word', '无语言支持 · 搜索同名文本', {
+    picker('grep_word', '無語言支持 · 搜索同名文本', {
       cwd = root, buffers = not root,
       args = { '--word-regexp', '--threads=1' },
     })
@@ -254,29 +254,29 @@ function M.setup()
     map(key, title, function() navigate(source, title, method) end)
   end
   lookup('f', '查找引用', 'lsp_references', 'references')
-  lookup('s', '文件大纲', 'lsp_symbols', 'documentSymbol')
-  lookup('w', '项目符号', 'lsp_workspace_symbols', 'workspace/symbol')
-  lookup('k', '中文快速文档', 'documentation', 'hover')
-  map('p', '开关跟随文档', function()
-    if not require('reading.docs').close_panel() then navigate('follow', '跟随文档', 'hover') end
+  lookup('s', '文件大綱', 'lsp_symbols', 'documentSymbol')
+  lookup('w', '項目符號', 'lsp_workspace_symbols', 'workspace/symbol')
+  lookup('k', '中文快速文檔', 'documentation', 'hover')
+  map('p', '開關跟隨文檔', function()
+    if not require('reading.docs').close_panel() then navigate('follow', '跟隨文檔', 'hover') end
   end)
-  lookup('i', '谁调用它', 'lsp_incoming_calls', 'prepareCallHierarchy')
-  lookup('o', '它调用谁', 'lsp_outgoing_calls', 'prepareCallHierarchy')
-  map('l', '切换读写高亮', highlights.toggle)
-  map('u', '值从哪来', function() require('reading.flow').open(picker, true) end)
+  lookup('i', '誰調用它', 'lsp_incoming_calls', 'prepareCallHierarchy')
+  lookup('o', '它調用誰', 'lsp_outgoing_calls', 'prepareCallHierarchy')
+  map('l', '切換讀寫高亮', highlights.toggle)
+  map('u', '值從哪來', function() require('reading.flow').open(picker, true) end)
   map('d', '值到哪去', function() require('reading.flow').open(picker, false) end)
-  map('n', '参数名与推断类型', function()
-    navigate(require('reading.hints').toggle, '参数和类型提示', 'inlayHint')
+  map('n', '參數名與推斷類型', function()
+    navigate(require('reading.hints').toggle, '參數和類型提示', 'inlayHint')
   end)
-  map('j', '阅读与跳转历史', function() history.list(picker) end)
-  map('h', '切换顶部函数名', toggle_heading)
-  map('m', '添加或编辑书签', bookmarks.edit)
-  map('b', '项目书签', function() bookmarks.list(picker) end)
-  map('t', '翻译注释或选区', function() require('reading.notes').show('translate') end, true)
-  map('v', '翻译本屏注释', function() require('reading.notes').show('screen') end)
-  map('e', '解释函数或选区', function() require('reading.notes').show('explain') end, true)
-  map('r', '重做这条翻译或解释', function() require('reading.notes').show('redo') end)
-  map('c', '清除本页译注并停止请求', function() require('reading.notes').clear(0) end)
+  map('j', '閱讀與跳轉歷史', function() history.list(picker) end)
+  map('h', '切換頂部函數名', toggle_heading)
+  map('m', '添加或編輯書籤', bookmarks.edit)
+  map('b', '項目書籤', function() bookmarks.list(picker) end)
+  map('t', '翻譯註釋或選區', function() require('reading.notes').show('translate') end, true)
+  map('v', '翻譯本屏註釋', function() require('reading.notes').show('screen') end)
+  map('e', '解釋函數或選區', function() require('reading.notes').show('explain') end, true)
+  map('r', '重做這條翻譯或解釋', function() require('reading.notes').show('redo') end)
+  map('c', '清除本頁譯註並停止請求', function() require('reading.notes').clear(0) end)
 end
 
 return M

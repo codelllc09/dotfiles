@@ -52,14 +52,14 @@ local function paint(doc, reset)
   vim.bo[doc.buf].modifiable = false
   local title = ' ' .. doc.symbol .. (chinese and ' · 中文 ' or ' · 原文 ')
   if doc.pinned then
-    local state = doc.follow and '跟随' or '锁定'
-    local hint = 'f 切换  o 中英  q 关闭 '
+    local state = doc.follow and '跟隨' or '鎖定'
+    local hint = 'f 切換  o 中英  q 關閉 '
     if fn.strdisplaywidth(title .. state .. hint) + 4 > api.nvim_win_get_width(doc.win) then
       hint = 'f o q '
     end
     vim.wo[doc.win][0].winbar = title:gsub('%%', '%%%%') .. '· ' .. state .. '%=' .. hint
   else
-    api.nvim_win_set_config(doc.win, { title = title, footer = ' o 中英  ·  p 固定并跟随  ·  q 关闭 ' })
+    api.nvim_win_set_config(doc.win, { title = title, footer = ' o 中英  ·  p 固定並跟隨  ·  q 關閉 ' })
   end
   api.nvim_win_set_cursor(doc.win, { math.min(row, #output), 0 })
 end
@@ -187,7 +187,7 @@ local function new_panel(origin, height, pinned)
   pcall(vim.treesitter.start, doc.buf, 'markdown')
   local function map(key, cb) vim.keymap.set('n', key, cb, { buffer = doc.buf, nowait = true }) end
   map('o', function()
-    if not doc.translated then return vim.notify('当前只有原文') end
+    if not doc.translated then return vim.notify('當前只有原文') end
     doc.original = not doc.original
     paint(doc)
   end)
@@ -209,7 +209,7 @@ function M.open(buf, client, active, pinned)
   local origin = api.nvim_get_current_win()
   if pinned then
     local doc = new_panel(origin, 1, true)
-    doc.parts, doc.symbol = { { lines = { '移动到符号上查看文档' } } }, '文档'
+    doc.parts, doc.symbol = { { lines = { '移動到符號上查看文檔' } } }, '文檔'
     paint(doc, true)
     follow(doc)
     return
@@ -218,7 +218,7 @@ function M.open(buf, client, active, pinned)
   if existing then stop(existing) end
   hover(client, buf, function(symbol, lines)
     if not active() then return end
-    if not lines then return vim.notify('这里没有快速文档') end
+    if not lines then return vim.notify('這裏沒有快速文檔') end
     local doc = existing and valid(existing) and existing or new_panel(origin, #lines, false)
     -- Pi 的确认、项目授权和进度标记都应使用源码窗口。
     api.nvim_win_call(origin, function()

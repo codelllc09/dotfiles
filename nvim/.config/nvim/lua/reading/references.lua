@@ -11,13 +11,13 @@ function M.category(path, root)
   local rel = path:sub(#root + 1):lower()
   local name = fn.fnamemodify(rel, ':t')
   if rel:match('/tests?/') or rel:find('/__tests__/', 1, true) or name:match('^test_')
-    or name:match('_test%.') or name:match('%.spec%.') or name:match('%.test%.') then return '测试' end
-  return '项目'
+    or name:match('_test%.') or name:match('%.spec%.') or name:match('%.test%.') then return '測試' end
+  return '項目'
 end
 
 -- DocumentSymbol 给出整个函数的范围。同名方法用文件和起始位置区分。
 function M.owner(symbols, pos)
-  local label, start = '文件顶层', '-'
+  local label, start = '文件頂層', '-'
   local function visit(children, path)
     for _, s in ipairs(children or {}) do
       local r = s.range or (s.location and s.location.range)
@@ -77,7 +77,7 @@ local function show(picker, symbol, items)
     ui.refresh(p, item.bucket)
   end
   local function cycle(p, categories)
-    local options = categories and { '全部', '项目', '测试', '外部' } or { '全部', '声明', '读', '写', '引用' }
+    local options = categories and { '全部', '項目', '測試', '外部' } or { '全部', '聲明', '讀', '寫', '引用' }
     local current = categories and group or usage
     for i, option in ipairs(options) do
       if option == current then
@@ -103,8 +103,8 @@ local function show(picker, symbol, items)
           { item.owner, 'Function' }, { '  ×' .. item.count .. '  ', 'DiagnosticInfo' },
           { fn.fnamemodify(item.file, ':~:.'), 'Comment' } }
       end
-      local color = ({ ['读'] = 'DiagnosticInfo', ['写'] = 'DiagnosticWarn', ['声明'] = 'DiagnosticOk' })[item.role]
-      local label = item.role == '声明' and item.access and ('声明·' .. item.access) or item.role
+      local color = ({ ['讀'] = 'DiagnosticInfo', ['寫'] = 'DiagnosticWarn', ['聲明'] = 'DiagnosticOk' })[item.role]
+      local label = item.role == '聲明' and item.access and ('聲明·' .. item.access) or item.role
       return { { '  ' .. item.category .. '  ', 'Comment' },
         { label .. string.rep(' ', 9 - fn.strdisplaywidth(label)), color or 'Identifier' },
         { item.pos[1] .. '  ', 'Directory' },
@@ -115,7 +115,7 @@ local function show(picker, symbol, items)
       role = function(p) cycle(p, false) end, scope = function(p) cycle(p, true) end,
       fold = function(p, item) fold(p, item, true) end, unfold = function(p, item) fold(p, item, false) end,
     },
-    jump = { tagstack = true }, layout = ui.layout('Ctrl+h/l 收展  ·  Tab 用途  ·  Ctrl+g 来源  ·  ↵ 进入'),
+    jump = { tagstack = true }, layout = ui.layout('Ctrl+h/l 收展  ·  Tab 用途  ·  Ctrl+g 來源  ·  ↵ 進入'),
   })
 end
 
@@ -128,7 +128,7 @@ function M.open(buf, clients, active, picker)
   local function finish()
     pending = pending - 1
     if pending ~= 0 or not active() then return end
-    if #result == 0 then return vim.notify('没有找到引用') end
+    if #result == 0 then return vim.notify('沒有找到引用') end
     show(picker, symbol, result)
   end
   for _, client in ipairs(clients) do
@@ -142,7 +142,7 @@ function M.open(buf, clients, active, picker)
         if not seen[id] then
           seen[id] = true
           local category = M.category(loc.filename, root)
-          local role = definitions[id] and '声明' or access[id] or '引用'
+          local role = definitions[id] and '聲明' or access[id] or '引用'
           local owner, start = M.owner(symbols[loc.user_data.uri], loc.user_data.range.start)
           result[#result + 1] = {
             owner = owner, bucket = loc.filename .. ':' .. start,
@@ -188,7 +188,7 @@ function M.open(buf, clients, active, picker)
             local b = fn.bufnr(vim.uri_to_fname(ref.uri))
             for _, mark in ipairs(marks) do
               local kind = require('reading.highlights').access(b > 0 and b or nil, mark, client.offset_encoding)
-              access[key(ref.uri, mark.range)] = ({ [2] = '读', [3] = '写' })[kind]
+              access[key(ref.uri, mark.range)] = ({ [2] = '讀', [3] = '寫' })[kind]
             end
           end)
         end

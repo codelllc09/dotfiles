@@ -38,6 +38,7 @@ local config_dir = vim.fs.dirname(vim.fn.resolve(debug.getinfo(1, 'S').source:su
 vim.opt.runtimepath:append(config_dir)
 
 -- ### @syntax-colors 代码用经典 Vim 语法色，界面沿用 Neovim 默认主题
+local preview_colors
 do
   -- 深、浅背景的前景色取自 $VIMRUNTIME/colors/vim.lua。
   local palette = {
@@ -77,18 +78,27 @@ do
     end
   end
   local documents = { markdown = true, text = true, tex = true, plaintex = true, typst = true }
+  local skip_preview = { [''] = true, minifiles = true, latex = true, vimdoc = true, help = true, diff = true }
   local function update_window()
-    local ft = vim.bo.filetype
-    local code = (vim.g.colors_name or 'default') == 'default'
-      and vim.bo.buftype == '' and ft ~= '' and not documents[ft]
+    local buf = vim.api.nvim_get_current_buf()
+    local ft, ts = vim.bo.filetype, vim.treesitter.highlighter.active[buf]
+    local code = vim.bo.buftype == '' and ft ~= '' and not documents[ft]
+    -- 预览常复用临时缓冲区，实际语言由预览器选择，不再启动解析器或 LSP。
+    if vim.w.snacks_picker_preview or ft == 'minifiles'
+      or (ft == '' and vim.api.nvim_buf_get_name(buf):match('^minipick://%d+/preview$')) then
+      local lang = ts and ts.tree:lang() or vim.bo.syntax
+      code = not documents[lang] and not skip_preview[lang]
+    elseif vim.w.gitsigns_preview == 'hunk' then
+      code = true
+    end
     local previous = vim.opt_local.winhighlight:get()
     local current = {}
     for token, name in pairs(previous) do
       if not vim.startswith(name, 'ClassicVim') then current[token] = name end
     end
-    if code then
+    if code and (vim.g.colors_name or 'default') == 'default' then
       current = vim.tbl_extend('keep', current, captures)
-      if vim.b.current_syntax and not vim.treesitter.highlighter.active[vim.api.nvim_get_current_buf()] then
+      if vim.b.current_syntax and not ts then
         -- 传统语法按文件类型定义自己的匹配组，例如 rubyConditional。
         local groups = vim.api.nvim_get_hl(0, {})
         for token in vim.fn.execute('silent syntax list'):gmatch('\n([%w_]+)%s+xxx') do
@@ -98,10 +108,26 @@ do
     end
     if not vim.deep_equal(previous, current) then vim.opt_local.winhighlight = current end
   end
+  preview_colors = function(win)
+    if win and vim.api.nvim_win_is_valid(win) then vim.api.nvim_win_call(win, update_window) end
+  end
   vim.api.nvim_create_autocmd({ 'BufWinEnter', 'WinEnter', 'FileType' }, { group = group, callback = update_window })
+  vim.api.nvim_create_autocmd('User', { group = group, pattern = 'MiniFilesWindowUpdate', callback = function(ev)
+    if vim.treesitter.highlighter.active[ev.data.buf_id] or not skip_preview[vim.bo[ev.data.buf_id].syntax] then
+      preview_colors(ev.data.win_id)
+    end
+  end })
+  -- GitSigns 打开浮窗后才标记 hunk，保留它自己的增删背景。
+  vim.api.nvim_create_autocmd('BufWinEnter', { group = group, callback = function()
+    if vim.bo.buftype ~= 'nofile' or vim.bo.filetype ~= '' then return end
+    local win = vim.api.nvim_get_current_win()
+    vim.schedule(function()
+      if vim.api.nvim_win_is_valid(win) and vim.w[win].gitsigns_preview == 'hunk' then preview_colors(win) end
+    end)
+  end })
   vim.api.nvim_create_autocmd('ColorScheme', { group = group, callback = function()
     define_colors()
-    for _, win in ipairs(vim.api.nvim_list_wins()) do vim.api.nvim_win_call(win, update_window) end
+    for _, win in ipairs(vim.api.nvim_list_wins()) do preview_colors(win) end
   end })
   vim.cmd.colorscheme('default')
 end
@@ -458,6 +484,26 @@ snacks.setup({
   -- 左侧项目树：以 nvim 当前工作目录为根，打开文件后继续保持并自动跟随
   explorer = { replace_netrw = true },
   picker = {
+    on_change = function(picker, item)
+      local preview = picker.preview
+      local win, prev = preview.win, preview.item
+      if not win:valid() then return end
+      -- 复用同一临时缓冲区切换源码会累积解析器。只回收预览器自己的只读副本。
+      local buf = win.buf
+      if prev and item and prev.file and item.file and snacks.picker.util.path(prev) ~= snacks.picker.util.path(item)
+        and buf == win.scratch_buf and buf == vim.api.nvim_win_get_buf(win.win)
+        and not vim.bo[buf].buflisted and vim.bo[buf].filetype == 'snacks_picker_preview'
+        and not vim.bo[buf].modifiable and vim.api.nvim_buf_get_name(buf) == ''
+        and vim.treesitter.highlighter.active[buf] then
+        vim.bo[buf].buftype = 'nofile'
+        vim.bo[buf].bufhidden = 'wipe'
+        win.scratch_buf = nil
+        win:scratch()
+        win:map()
+      end
+      -- Snacks 在 on_change 之后重置窗口，显示内容后再合并语法色。
+      vim.schedule(function() preview_colors(win.win) end)
+    end,
     sources = {
       explorer = {
         follow_file = true,
@@ -799,7 +845,12 @@ require('mini.icons').setup({
 require('mini.files').setup({       -- 保留为备用文件操作器，目录默认交给 Snacks Explorer
   options = { use_as_default_explorer = false },
 })
-require('mini.pick').setup()       -- 模糊查找
+require('mini.pick').setup({
+  source = { preview = function(buf, item)
+    MiniPick.default_preview(buf, item)
+    preview_colors(vim.fn.bufwinid(buf))
+  end },
+})
 require('mini.pairs').setup()      -- 括号/引号自动配对
 require('mini.surround').setup()   -- 环绕编辑：sa 加、sd 删、sr 换
 require('mini.trailspace').setup() -- 行尾空格高亮，:MiniTrailspace.trim 一键清理
@@ -826,7 +877,7 @@ require('which-key').setup({
   filter = function(mapping) return mapping.callback ~= reading_menu end,
   spec = {
     { '<Leader>a', group = 'Sidekick', mode = { 'n', 'x' } },
-    { '<Leader>r', group = '阅读', mode = { 'n', 'x' } },
+    { '<Leader>r', group = '閱讀', mode = { 'n', 'x' } },
     { '<Leader>h', group = 'Git' },
   },
 })
@@ -845,7 +896,7 @@ vim.keymap.set('n', '<Leader>g', function() MiniPick.builtin.grep_live() end, { 
 require('reading').setup()
 
 -- 首屏和重读文件时，which-key 的缓冲区触发键可能还在重建。
-vim.keymap.set({ 'n', 'x' }, '<Leader>r', reading_menu, { nowait = true, desc = '打开阅读菜单' })
+vim.keymap.set({ 'n', 'x' }, '<Leader>r', reading_menu, { nowait = true, desc = '打開閱讀菜單' })
 
 -- ### @terminal Snacks 终端
 local function focus_terminal()
@@ -1044,7 +1095,7 @@ require('lualine').setup({
     },
     lualine_c = {
       { current_directory, color = { fg = mocha.mauve } },
-      { 'filename', path = 1, symbols = { modified = ' ●', readonly = ' ', unnamed = '[无名]', newfile = '[新文件]' } },
+      { 'filename', path = 1, symbols = { modified = ' ●', readonly = ' ', unnamed = '[無名]', newfile = '[新文件]' } },
     },
     lualine_x = {
       { 'diagnostics', symbols = { error = 'E:', warn = 'W:', info = 'I:', hint = 'H:' } },

@@ -15,10 +15,13 @@ local function identity(item)
   return table.concat({ item.uri, pos.line, pos.character }, ':')
 end
 
-local function node(client, symbol, parent, sites, site_uri)
+local function node(client, symbol, parent, site_uri, stubs)
+  local builtin = client.name == 'pyright' and symbol.uri:match('%.pyi$')
+    and require('reading.cpython').resolve(symbol, stubs)
   local n = {
-    client = client, symbol = symbol, key = identity(symbol), parent = parent,
-    depth = parent and parent.depth + 1 or 0, sites = sites or {}, site_uri = site_uri,
+    client = client, symbol = symbol, key = builtin and (symbol.uri .. '#' .. builtin.key) or identity(symbol), parent = parent,
+    builtin = builtin,
+    depth = parent and parent.depth + 1 or 0, sites = {}, site_uri = site_uri,
   }
   local ancestor = parent
   while ancestor do
@@ -42,12 +45,12 @@ function M.format(item)
   end
   local arrow = n.loading and '…' or n.cycle and '↻' or n.expanded and '▾'
     or (n.children and #n.children == 0) and '·' or '▸'
-  local prefix = item.origin and (file:match('%.pyi$') and '声明' or '定义') or '  '
+  local prefix = item.origin and (file:match('%.pyi$') and '聲明' or '定義') or '  '
   local width = math.min(21, math.floor(vim.o.columns / 5))
   local gap = string.rep(' ', math.max(1, width - fn.strdisplaywidth(pad .. item.name)))
   local count = n.sites and #n.sites or 0
-  local detail = item.note or (item.origin and fn.fnamemodify(item.file, ':h:~:.') or '')
-  if n.cycle then detail = '递归' elseif n.error then detail = '查询失败，可重试' end
+  local detail = item.note or (item.origin and fn.fnamemodify(item.file, ':h:~:.') or file:match('%.pyi$') and '聲明' or '')
+  if n.cycle then detail = '遞歸' elseif n.error then detail = '查詢失敗，可重試' end
   return {
     { prefix .. pad .. (item.origin and ' ' or '↳ ') .. arrow .. ' ', item.origin and 'DiagnosticOk' or 'Comment' },
     { item.name .. gap, 'Function' },
@@ -57,10 +60,13 @@ function M.format(item)
   }
 end
 
-local function location(n)
+local function location(n, tree)
+  if tree.source and n.builtin and not n.implementation and not n.native and (not tree.incoming or not n.parent) then
+    n.native = require('reading.cpython').cached(tree.source, n.builtin)
+  end
   if n.native then return vim.tbl_extend('force', {}, n.native) end
   local lsp = require('snacks.picker.source.lsp')
-  local item = lsp.results_to_items(n.client, { n.symbol })[1]
+  local item = lsp.results_to_items(n.client, { n.implementation or n.symbol })[1]
   item.text = item.name .. ' ' .. fn.fnamemodify(item.file, ':t')
   local buf = fn.bufnr(item.file)
   if buf > 0 and api.nvim_buf_is_loaded(buf) then item.buf = buf end
@@ -70,7 +76,7 @@ end
 local function flatten(tree)
   local items = {}
   local function visit(n)
-    local item = location(n)
+    local item = location(n, tree)
     if tree.project and n.parent and not ui.inside(item.file, tree.root) then return end
     item.node, item.origin = n, not n.parent
     if n.parent and tree.incoming and not n.native and #n.sites > 0 then
@@ -90,7 +96,98 @@ local function flatten(tree)
   return items
 end
 
-local function preview(ctx)
+-- 从调用点再问一次 Pyright，可以得到 statistics 等模块的 .py。预览和展开共享请求。
+local function resolve_python(n, buf, done)
+  if not n.parent or not n.symbol or n.client.name ~= 'pyright' or not n.symbol.uri:match('%.pyi$')
+    or not n.sites[1] or n.checked or (n.builtin and n.builtin.module == 'builtins') then return done() end
+  if n.resolving then return table.insert(n.resolving, done) end
+  n.resolving = { done }
+  local function finish(err, resolved)
+    n.checked = not err
+    if not err and resolved then
+      local matches = vim.tbl_filter(function(sym)
+        return sym.name == n.symbol.name and sym.uri:match('%.py$')
+      end, resolved)
+      if #matches == 1 then n.implementation, n.native = matches[1], nil end
+    end
+    local callbacks = n.resolving
+    n.resolving = nil
+    for _, cb in ipairs(callbacks) do cb() end
+  end
+  local sent = n.client:request('textDocument/prepareCallHierarchy', {
+    textDocument = { uri = n.site_uri }, position = n.sites[1].start,
+  }, finish, buf)
+  if not sent then finish(true) end
+end
+
+local function refresh(tree, fallback)
+  local p = tree.picker
+  if not p or p.closed then return end
+  local current = p:current()
+  ui.refresh(p, current and (current.site and current or current.node) or fallback)
+end
+
+-- 小批量串行补查，避免函数很多时一次向 Pyright 发出大量请求。
+-- 列表先显示，超过限额的项仍可在选中或展开时查询。
+local function resolve_page(tree, parent)
+  local queue, changed = {}, false
+  for _, child in ipairs(parent.children) do
+    if child.symbol.uri:match('%.pyi$') and not (child.builtin and child.builtin.module == 'builtins') then
+      queue[#queue + 1] = child
+      if #queue == 8 then break end
+    end
+  end
+  local function step()
+    if not tree.picker or tree.picker.closed or not parent.expanded then return end
+    local child = table.remove(queue, 1)
+    if not child then
+      if changed then refresh(tree, parent) end
+      return
+    end
+    resolve_python(child, tree.buf, function()
+      changed = changed or child.implementation ~= nil
+      step()
+    end)
+  end
+  step()
+end
+
+-- 普通 Python 函数的下游也可能首次遇到内置函数，建好索引后原地刷新整层。
+local function prepare_builtins(tree, parent)
+  if not tree.source or tree.offered or not tree.picker or tree.picker.closed then return end
+  for _, child in ipairs(parent.children) do
+    if child.builtin and child.builtin.module == 'builtins' then
+      tree.offered = true
+      if not tree.source:ready() then
+        tree.source:prepare(function(ready)
+          if ready then refresh(tree, parent) end
+        end)
+      end
+      break
+    end
+  end
+end
+
+local function preview(ctx, tree)
+  local n = ctx.item.node
+  if not tree.incoming and not ctx.item.site and (not n.implementation or ctx.item.file:match('%.pyi$')) then
+    resolve_python(n, tree.buf, function()
+      if n.implementation and not ctx.picker.closed and ctx.picker:current() == ctx.item then
+        vim.schedule(function()
+          if not ctx.picker.closed and ctx.picker:current() == ctx.item then ui.refresh(ctx.picker, n) end
+        end)
+      end
+    end)
+  end
+  if ctx.item.entry and not ctx.item.preview then
+    local origin = require('reading.cpython').items(tree.source, n.builtin, ctx.item.entry, true)[1]
+    if not origin then
+      n.native = nil
+      vim.schedule(function() refresh(tree, n) end)
+      return
+    end
+    ctx.item.preview = origin.preview
+  end
   local previewers = require('snacks.picker.preview')
   if ctx.item.preview then
     ui.clear_match(ctx.win)
@@ -99,12 +196,39 @@ local function preview(ctx)
     local mark = ctx.item.preview.extmarks[1]
     api.nvim_win_set_cursor(ctx.win, { mark.row, mark.col })
   else
+    -- 上一项可能只预览了函数片段，即使路径相同也必须重载完整文件。
+    if ctx.prev and ctx.prev.preview then ctx.prev = nil end
     ui.preview(ctx)
     ctx.preview:wo({ number = true, scrolloff = 0 })
     if not (ctx.item.site or ctx.item.incoming) and api.nvim_win_get_cursor(ctx.win)[1] == ctx.item.pos[1] then
       api.nvim_win_call(ctx.win, function() vim.cmd('normal! zt') end)
     end
   end
+end
+
+-- 一个函数的多个重载可以返回相同的调用区间，同一行的不同列必须保留。
+function M.children(n, result, incoming)
+  local children, seen, stubs = {}, {}, {}
+  for _, call in ipairs(result) do
+    local child = incoming and call.from or call.to
+    local uri = incoming and child.uri or (n.implementation or n.symbol).uri
+    local next_node = node(n.client, child, n, uri, stubs)
+    local edge = seen[next_node.key]
+    if not edge then
+      edge = { node = next_node, ranges = {} }
+      seen[next_node.key] = edge
+      children[#children + 1] = next_node
+    end
+    for _, range in ipairs(call.fromRanges or {}) do
+      local a, b = range.start, range['end']
+      local key = table.concat({ a.line, a.character, b.line, b.character }, ':')
+      if not edge.ranges[key] then
+        table.insert(edge.node.sites, range)
+        edge.ranges[key] = true
+      end
+    end
+  end
+  return children
 end
 
 -- 位置来自 LSP 的 fromRanges，不能按行去重。同一行可能有两次调用。
@@ -134,58 +258,54 @@ local function expand(tree, n, picker)
   local function finish(children, cancelled)
     n.loading, n.children, n.error = false, children, not children and not cancelled
     if not children or #children == 0 then n.expanded = false end
-    if not picker.closed then
-      local current = picker:current()
-      ui.refresh(picker, current and (current.site and current or current.node) or n)
-    end
+    refresh(tree, n)
   end
   local function query()
     local method = tree.incoming and 'callHierarchy/incomingCalls' or 'callHierarchy/outgoingCalls'
-    local sent = n.client:request(method, { item = n.symbol }, function(err, result)
+    local sent = n.client:request(method, { item = n.implementation or n.symbol }, function(err, result)
       if err then return finish(nil) end
-      local children = {}
-      for _, call in ipairs(result or {}) do
-        local child = tree.incoming and call.from or call.to
-        children[#children + 1] = node(n.client, child, n, call.fromRanges, tree.incoming and child.uri or n.symbol.uri)
+      finish(M.children(n, result or {}, tree.incoming))
+      if not tree.incoming and n.client.name == 'pyright' then
+        resolve_page(tree, n)
+        prepare_builtins(tree, n)
       end
-      finish(children)
     end, tree.buf)
     if not sent then finish(nil) end
   end
-  local cp = not tree.incoming and n.client.name == 'pyright' and require('reading.cpython')
-  local entry = cp and cp.resolve(n.symbol)
-  if entry then
-    return cp.load(entry, function(items)
-      if not items then return finish(nil, true) end
-      n.native = items[1]
-      local children = {}
+  local function resolved()
+    if not tree.source or n.implementation or not n.builtin or (tree.incoming and n.parent) then return query() end
+    require('reading.cpython').load(tree.source, n.builtin, function(items, cancelled)
+      -- 上游只替换定义预览，仍由 Pyright 查 Python 调用者和调用点。
+      n.native = items and items[1]
+      if tree.incoming then
+        n.declined = cancelled
+        return query()
+      end
+      if cancelled then return finish(nil, true) end
+      if not items then return query() end
+      local children, by_name = {}, {}
       for i = 2, #items do
         local call = items[i]
-        local child = { native = call, depth = n.depth + 1, parent = n, children = {}, sites = { call.line } }
-        child.locations = { {
+        local child = by_name[call.name]
+        if not child then
+          child = { native = call, depth = n.depth + 1, parent = n, children = {}, sites = {}, locations = {} }
+          children[#children + 1], by_name[call.name] = child, child
+        end
+        table.insert(child.sites, call.line)
+        table.insert(child.locations, {
           node = child, site = true, file = items[1].file, pos = { call.line, call.col },
           text = call.text, line = call.code, end_pos = { call.line, call.col + #call.name },
-        } }
-        children[#children + 1] = child
+        })
       end
       finish(children)
-    end)
+    end, tree.incoming)
   end
-  -- Pyright 的下游项有时指向 .pyi，从实际调用点再解析一次可获得 .py 实现。
-  if not tree.incoming and n.parent and n.symbol.uri:match('%.pyi$') and n.sites[1] then
-    local sent = n.client:request('textDocument/prepareCallHierarchy', {
-      textDocument = { uri = n.site_uri }, position = n.sites[1].start,
-    }, function(_, resolved)
-      if resolved and #resolved == 1 and resolved[1].name == n.symbol.name then n.symbol = resolved[1] end
-      query()
-    end, tree.buf)
-    if sent then return end
-  end
-  query()
+  if tree.incoming then return resolved() end
+  resolve_python(n, tree.buf, resolved)
 end
 
 local function show(tree, picker)
-  local function title() return tree.title .. (tree.project and ' · 项目内' or '') end
+  local function title() return tree.title .. (tree.project and ' · 項目內' or '') end
   local function reveal(p)
     if p.input:get() ~= '' then p.input:set('') end
   end
@@ -206,7 +326,7 @@ local function show(tree, picker)
   local function sites(p, item)
     if not item then return end
     local n = item.node
-    if #n.sites == 0 then return vim.notify('请选中带 × 次数的调用') end
+    if #n.sites == 0 then return vim.notify('請選中帶 × 次數的調用') end
     reveal(p)
     local rows = M.locations(n)
     n.show_sites = not n.show_sites
@@ -224,17 +344,20 @@ local function show(tree, picker)
   win.list = { keys = { ['<c-l>'] = 'expand_call', ['<c-h>'] = 'collapse_call',
     l = 'expand_call', h = 'collapse_call', ['<Tab>'] = 'call_sites', ['<c-g>'] = 'project_calls' } }
   local p = picker(nil, title(), {
-    finder = function() return flatten(tree) end, format = M.format, preview = preview,
+    finder = function() return flatten(tree) end, format = M.format,
+    preview = function(ctx) preview(ctx, tree) end,
     on_close = function(p)
       local item = p:current()
       tree.selected = item and (item.site and item or item.node)
+      if tree.picker == p then tree.picker = nil end
     end,
     jump = { tagstack = true, reuse_win = true }, matcher = { sort_empty = false },
     actions = { expand_call = right, collapse_call = left, call_sites = sites, project_calls = scope },
     win = win,
-    layout = ui.layout('Ctrl+h/l 层级  ·  Ctrl+j/k 选择  ·  Tab 调用点  ·  Ctrl+g 项目'),
+    layout = ui.layout('Ctrl+h/l 層級  ·  Ctrl+j/k 選擇  ·  Tab 調用點  ·  Ctrl+g 項目'),
   })
   if p then
+    tree.picker = p
     if tree.selected then ui.refresh(p, tree.selected) end
     for _, n in ipairs(tree.roots) do
       if not n.children and not n.loading then expand(tree, n, p) end
@@ -242,32 +365,47 @@ local function show(tree, picker)
   end
 end
 
-function M.open(buf, title, active, picker, incoming)
+local function open(buf, title, active, picker, incoming, source, interpreter)
   vim.lsp.buf_request_all(buf, 'textDocument/prepareCallHierarchy', function(client)
     return vim.lsp.util.make_position_params(0, client.offset_encoding)
   end, function(results)
     if not active() then return end
-    local roots, keys = {}, { buf, api.nvim_buf_get_changedtick(buf) }
+    local roots, keys = {}, { buf, api.nvim_buf_get_changedtick(buf), interpreter or '', source and source.version or '' }
     for id, response in pairs(results) do
       local client = vim.lsp.get_client_by_id(id)
       if client and type(response.result) == 'table' then
+        local seen, stubs = {}, {}
         for _, symbol in ipairs(response.result) do
-          local root = node(client, symbol)
-          roots[#roots + 1] = root
-          keys[#keys + 1] = id .. ':' .. root.key
+          local root = node(client, symbol, nil, nil, stubs)
+          if not seen[root.key] then
+            roots[#roots + 1] = root
+            keys[#keys + 1] = id .. ':' .. root.key
+            seen[root.key] = true
+          end
         end
       end
     end
-    if #roots == 0 then return picker('lsp_definitions', '预览定义', { include_current = true }) end
+    if #roots == 0 then return picker('lsp_definitions', '預覽定義', { include_current = true }) end
     local key = table.concat(keys, '|')
     local kind = incoming and 'in' or 'out'
     local tree = last[kind]
-    if not tree or tree.key ~= key then
+    if not tree or tree.key ~= key or vim.iter(tree.roots):any(function(n) return n.declined end) then
       local root = vim.fs.root(buf, '.git') or vim.fs.dirname(api.nvim_buf_get_name(buf))
-      tree = { key = key, title = title, buf = buf, root = root, roots = roots, incoming = incoming }
+      tree = { key = key, title = title, buf = buf, root = root, roots = roots, incoming = incoming, source = source }
       last[kind] = tree
     end
     show(tree, picker)
+  end)
+end
+
+function M.open(buf, title, active, picker, incoming)
+  local client = vim.lsp.get_clients({ bufnr = buf, name = 'pyright' })[1]
+  if not client then return open(buf, title, active, picker, incoming) end
+  -- 每次重新打开都按源文件的环境解析，旧窗口及异步请求继续使用原来的索引。
+  require('reading.cpython.source').for_buffer(buf, client, function(source, interpreter)
+    if not active() then return end
+    local version = source and ('CPython ' .. source.version) or 'CPython 版本未確認'
+    open(buf, title .. ' · ' .. version, active, picker, incoming, source, interpreter)
   end)
 end
 

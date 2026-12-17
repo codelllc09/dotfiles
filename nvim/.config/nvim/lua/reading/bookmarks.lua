@@ -5,6 +5,11 @@ local ui = require('reading.ui')
 local ns = api.nvim_create_namespace('reading.bookmarks')
 local directory = fn.stdpath('state') .. '/reading'
 
+-- 沿用已保存的默认分组键，只转换界面文字。
+local function route_name(route)
+  return route == '默认' and '默認' or route
+end
+
 local function project(buf)
   local file = api.nvim_buf_get_name(buf)
   local root = vim.fs.root(buf, '.git') or vim.fs.dirname(file)
@@ -27,7 +32,7 @@ local function load_marks(path)
     end
     return marks
   end
-  vim.notify('书签文件损坏，已保留原文件：' .. path, vim.log.levels.ERROR)
+  vim.notify('書籤文件損壞，已保留原文件：' .. path, vim.log.levels.ERROR)
 end
 
 local function place(buf, mark)
@@ -68,7 +73,7 @@ local function write(path, all)
   local tmp = path .. '.' .. fn.getpid()
   if fn.writefile({ vim.json.encode(all) }, tmp) ~= 0 or fn.rename(tmp, path) ~= 0 then
     fn.delete(tmp)
-    return vim.notify('无法保存书签：' .. path, vim.log.levels.ERROR)
+    return vim.notify('無法保存書籤：' .. path, vim.log.levels.ERROR)
   end
   return true
 end
@@ -91,7 +96,7 @@ end
 function M.edit()
   local buf = api.nvim_get_current_buf()
   local file = api.nvim_buf_get_name(buf)
-  if vim.bo.buftype ~= '' or file == '' then return vim.notify('请先打开一个文件') end
+  if vim.bo.buftype ~= '' or file == '' then return vim.notify('請先打開一個文件') end
   local pos = api.nvim_win_get_cursor(0)
   local marks = current(buf)
   local index
@@ -100,7 +105,7 @@ function M.edit()
   end
   local old = marks[index]
   Snacks.input({
-    prompt = old and '修改 [分组] 书签 · 清空删除' or '新书签 · 可选 [分组] 名称',
+    prompt = old and '修改 [分組] 書籤 · 清空刪除' or '新書籤 · 可選 [分組] 名稱',
     default = old and ((old.route ~= '默认' and '[' .. old.route .. '] ' or '') .. old.label) or '',
     win = { keys = { i_esc = { '<Esc>', 'cancel', mode = 'i' } } },
   }, function(label)
@@ -114,7 +119,7 @@ function M.edit()
       local route, rest = label:match('^%[([^%]]+)%]%s*(.*)$')
       label = rest or label
       route = route and vim.trim(route) or ''
-      local mark = { file = file, pos = pos, label = label ~= '' and label or '书签',
+      local mark = { file = file, pos = pos, label = label ~= '' and label or '書籤',
         route = route ~= '' and route or '默认', order = old and old.order }
       place(buf, mark)
       marks[#marks + 1] = mark
@@ -138,7 +143,7 @@ local function swap(path, first, second)
     end
     return count
   end
-  if exchange(all) ~= 2 then return vim.notify('书签已变化，请重新打开') end
+  if exchange(all) ~= 2 then return vim.notify('書籤已變化，請重新打開') end
   if not write(path, all) then return end
   for file in pairs({ [first.file] = true, [second.file] = true }) do
     local buf = fn.bufnr(file)
@@ -165,7 +170,7 @@ function M.list(picker)
       items[#items + 1] = mark
     end
   end
-  if #items == 0 then return vim.notify('还没有书签，按空格 rm 添加') end
+  if #items == 0 then return vim.notify('還沒有書籤，按空格 rm 添加') end
   local routes, index = {}, 0
   local function sort()
     table.sort(items, function(a, b)
@@ -177,7 +182,7 @@ function M.list(picker)
       if previous ~= mark.route then previous, seq = mark.route, 0 end
       seq = seq + 1
       mark.seq = seq
-      mark.text = table.concat({ mark.route, mark.label, mark.file }, ' ')
+      mark.text = table.concat({ route_name(mark.route), mark.label, mark.file }, ' ')
     end
   end
   sort()
@@ -197,26 +202,27 @@ function M.list(picker)
       end
     end
   end
-  return picker(nil, '项目书签', {
+  return picker(nil, '項目書籤', {
+    preview = ui.preview,
     finder = function()
       return vim.tbl_filter(function(item) return index == 0 or item.route == routes[index] end, items)
     end,
     matcher = { sort = false },
     format = function(item)
-      return { { item.route .. '  ', 'DiagnosticHint' }, { ('%02d  '):format(item.seq), 'Comment' },
+      return { { route_name(item.route) .. '  ', 'DiagnosticHint' }, { ('%02d  '):format(item.seq), 'Comment' },
         { item.label .. '  ', 'Normal' }, { fn.fnamemodify(item.file, ':t') .. ':' .. item.pos[1], 'Directory' } }
     end,
     actions = {
       route = function(p)
         index = (index + 1) % (#routes + 1)
-        p.title = '项目书签 · ' .. (routes[index] or '全部')
+        p.title = '項目書籤 · ' .. (route_name(routes[index]) or '全部')
         ui.refresh(p)
       end,
       move_up = function(p, item) move(p, item, -1) end,
       move_down = function(p, item) move(p, item, 1) end,
     },
     win = ui.keys({ ['<Tab>'] = 'route', ['<C-Up>'] = 'move_up', ['<C-Down>'] = 'move_down' }),
-    layout = ui.layout('Tab 分组  ·  Ctrl+↑↓ 调整顺序  ·  ↵ 进入'),
+    layout = ui.layout('Tab 分組  ·  Ctrl+↑↓ 調整順序  ·  ↵ 進入'),
   })
 end
 

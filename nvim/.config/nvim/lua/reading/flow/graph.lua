@@ -24,7 +24,7 @@ local function vertex(ctx, node, kind, name, len)
   local file = ctx.file
   local row, col = node:start()
   local last, stop = node:end_()
-  if #file.nodes >= 8000 then error('当前文件数据流节点过多，请在较小的文件上使用', 0) end
+  if #file.nodes >= 8000 then error('當前文件數據流節點過多，請在較小的文件上使用', 0) end
   local line = file.lines[row + 1] or ''
   if last ~= row then stop = #line end
   local v = {
@@ -39,7 +39,7 @@ end
 local function edge(a, b, why, call, direction)
   if not a or not b or a == b then return end
   a.budget.left = a.budget.left - 1
-  if a.budget.left < 0 then error('数据流分支过多，已停止分析', 0) end
+  if a.budget.left < 0 then error('數據流分支過多，已停止分析', 0) end
   a.down[#a.down + 1] = { to = b, why = why, call = call, direction = direction }
   b.up[#b.up + 1] = { to = a, why = why, call = call, direction = direction }
 end
@@ -110,7 +110,7 @@ local function define(ctx, node, declared)
   local name = text(ctx, id)
   local fn = { name = name, params = {}, by_name = {}, returns = {} }
   if id then
-    fn.head = vertex(ctx, id, '函数')
+    fn.head = vertex(ctx, id, '函數')
   end
   local body = field(node, 'body')
   local inner = scope(ctx, fn)
@@ -120,10 +120,10 @@ local function define(ctx, node, declared)
     local p = field(param, 'name') or field(param, 'pattern') or declarator(field(param, 'declarator'))
     if not p then p = param:type() == 'identifier' and param or param:named_child(0) end
     if p and p:type() == 'identifier' then
-      local v = vertex(inner, p, '形参')
+      local v = vertex(inner, p, '形參')
       fn.params[#fn.params + 1], fn.by_name[v.name] = v, v
       inner.env[v.name] = { v }
-      if field(param, 'value') then connect(walk(ctx, field(param, 'value')), v, '默认值') end
+      if field(param, 'value') then connect(walk(ctx, field(param, 'value')), v, '默認值') end
     end
   end
   if id then
@@ -139,7 +139,7 @@ local function define(ctx, node, declared)
   end
   if fn.head then
     for _, v in ipairs(fn.returns) do
-      table.insert(fn.head.up, { to = v, why = '函数结果' })
+      table.insert(fn.head.up, { to = v, why = '函數結果' })
     end
   end
   return {}
@@ -150,7 +150,7 @@ local indices = { subscript = 'subscript', subscript_expression = 'index', brack
 local function write(ctx, target, from, local_var, compound, slot)
   if not target then return {} end
   local name = text(ctx, target)
-  local v = vertex(ctx, target, '写入')
+  local v = vertex(ctx, target, '寫入')
   local index = indices[target:type()]
   if index then
     -- 下标自身是读取；数组元素改变后，整个容器的后续使用也可能受影响。
@@ -158,12 +158,12 @@ local function write(ctx, target, from, local_var, compound, slot)
     local base = text(ctx, owner)
     connect(walk(ctx, owner), v, '容器原值')
     for _, key in ipairs(target:field(index)) do connect(walk(ctx, key), v, '索引') end
-    connect(from, v, '写入元素')
+    connect(from, v, '寫入元素')
     ctx.env[base] = { v }
     return { v }
   end
-  if compound then connect(ctx.env[name], v, '旧值') end
-  connect(from, v, slot and ('返回项 ' .. slot .. '·候选') or '赋值')
+  if compound then connect(ctx.env[name], v, '舊值') end
+  connect(from, v, slot and ('返回項 ' .. slot .. '·候選') or '賦值')
   ctx.env[name] = { v }
   if local_var then ctx.locals[name] = true end
   return { v }
@@ -226,7 +226,7 @@ local function call(ctx, node)
     args[#args + 1] = { name = kw and text(ctx, field(arg, 'name')) or nil,
       values = walk(ctx, kw and field(arg, 'value') or arg) }
   end
-  local v = vertex(ctx, callee, '调用')
+  local v = vertex(ctx, callee, '調用')
   local receiver = members[callee:type()] and callee:named_child(0)
   local owner = receiver and text(ctx, receiver)
   local lang = ctx.file.lang
@@ -270,7 +270,7 @@ local function branch(ctx, node, loop)
       if child ~= condition and child ~= alt then walk(yes, child) end
     end
   else
-    if condition then connect(walk(yes, condition), vertex(ctx, node, '判断', '条件', 2), '判断') end
+    if condition then connect(walk(yes, condition), vertex(ctx, node, '判斷', '條件', 2), '判斷') end
     walk(yes, field(node, 'consequence') or field(node, 'body'))
   end
   walk(yes, field(node, 'increment') or field(node, 'update'))
@@ -279,7 +279,7 @@ local function branch(ctx, node, loop)
   for _, alt in ipairs(node:field('alternative')) do
     local other = scope(ctx)
     if alt:type() == 'elif_clause' or alt:type() == 'elseif_statement' then
-      connect(walk(other, field(alt, 'condition')), vertex(other, alt, '判断', '条件', 4), '判断')
+      connect(walk(other, field(alt, 'condition')), vertex(other, alt, '判斷', '條件', 4), '判斷')
       walk(other, field(alt, 'consequence'))
     else
       walk(other, alt)
@@ -348,7 +348,7 @@ walk = function(ctx, node)
     if ctx.file.lang == 'typescript' then
       local id = field(node, 'name')
       if id then
-        class.functions.head = vertex(ctx, id, '类')
+        class.functions.head = vertex(ctx, id, '類')
         ctx.file.classes[text(ctx, id)] = class.functions
       end
       local parent = node:parent()
@@ -366,17 +366,17 @@ walk = function(ctx, node)
   end
   if k == 'for_statement' or k == 'for_in_statement' or k == 'while_statement' then return branch(ctx, node, true) end
   if k == 'identifier' or members[k] or k == 'shorthand_property_identifier' then
-    local v = vertex(ctx, node, '读取')
+    local v = vertex(ctx, node, '讀取')
     local defs = ctx.env[v.name]
     if members[k] and not defs then defs = walk(ctx, node:named_child(0)) end
-    connect(defs, v, defs and #defs > 1 and '分支候选' or '读取')
+    connect(defs, v, defs and #defs > 1 and '分支候選' or '讀取')
     return { v }
   end
   if constants[k] then
     local name = text(ctx, node)
     local v = vertex(ctx, node, '常量', vim.fn.strcharpart(name, 0, 36))
     if k == 'table_constructor' or k == 'dictionary' or k == 'list' or k == 'object' or k == 'array' then
-      v.kind = '构造'
+      v.kind = '構造'
       connect(operands(ctx, node), v, '元素')
     end
     return { v }
@@ -389,7 +389,7 @@ walk = function(ctx, node)
     return {}
   end
   if k == 'assert_statement' or k == 'throw_statement' then
-    connect(operands(ctx, node), vertex(ctx, node, '判断', k:match('^%a+'), 5), '判断')
+    connect(operands(ctx, node), vertex(ctx, node, '判斷', k:match('^%a+'), 5), '判斷')
     return {}
   end
   if blocks[k] then
@@ -456,9 +456,9 @@ end
 local function link(info, fn)
   local site = info.site
   if info.construct then
-    site.kind = '构造实例'
-    if fn then edge(fn.head, site, '构造声明') end
-    for _, arg in ipairs(info.args) do connect(arg.values, site, '构造实参') end
+    site.kind = '構造實例'
+    if fn then edge(fn.head, site, '構造聲明') end
+    for _, arg in ipairs(info.args) do connect(arg.values, site, '構造實參') end
   elseif fn then
     site.supplied = {}
     if fn.bound then connect(info.receiver, fn.params[1], '接收者', site, 'enter') end
@@ -467,15 +467,15 @@ local function link(info, fn)
       local param = arg.name and fn.by_name[arg.name] or (not arg.name and fn.params[index])
       if param then
         site.supplied[param] = true
-        connect(arg.values, param, '传入 ' .. fn.name, site, 'enter')
+        connect(arg.values, param, '傳入 ' .. fn.name, site, 'enter')
       end
     end
-    connect(fn.returns, site, '调用结果', site, 'leave')
-    if fn.head then table.insert(fn.head.down, { to = site, why = '调用处' }) end
+    connect(fn.returns, site, '調用結果', site, 'leave')
+    if fn.head then table.insert(fn.head.down, { to = site, why = '調用處' }) end
   else
-    site.kind = info.mutation and '可能修改' or '未解析调用'
+    site.kind = info.mutation and '可能修改' or '未解析調用'
     connect(info.receiver, site, '接收者')
-    for _, arg in ipairs(info.args) do connect(arg.values, site, '实参·候选') end
+    for _, arg in ipairs(info.args) do connect(arg.values, site, '實參·候選') end
   end
 end
 
@@ -491,7 +491,7 @@ end
 -- 只读项目内显式导入的邻近源文件。使用编辑中的内容，不执行 import / require。
 M.limit = 200 * 1024
 function M.build(path, source, lang, root)
-  if #source > M.limit then error('数据流仅分析 200 KiB 以内的文件', 0) end
+  if #source > M.limit then error('數據流僅分析 200 KiB 以內的文件', 0) end
   local budget = { left = 40000 }
   local main = parse(path, source, lang, budget)
   local files, known, bytes = { main }, { [vim.uv.fs_realpath(path) or path] = main }, #source

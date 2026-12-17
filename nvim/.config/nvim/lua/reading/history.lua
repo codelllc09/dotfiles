@@ -22,7 +22,7 @@ end
 
 local function record()
   if vim.bo.buftype ~= '' or vim.bo.filetype == 'bigfile' or vim.fn.mode() ~= 'n'
-    or vim.b.snacks_previewed or api.nvim_win_get_config(0).relative ~= '' then return end
+    or vim.w.snacks_picker_preview or api.nvim_win_get_config(0).relative ~= '' then return end
   local buf = api.nvim_get_current_buf()
   local file = api.nvim_buf_get_name(buf)
   if file == '' or file:find('://', 1, true) then return end
@@ -61,15 +61,15 @@ function M.list(picker)
       add({ file = jump.file, pos = jump.pos, line = jump.line or '' })
     end
   end
-  if #items == 0 then return vim.notify('暂无阅读或跳转记录') end
-  picker(nil, '阅读与跳转历史', {
+  if #items == 0 then return vim.notify('暫無閱讀或跳轉記錄') end
+  picker(nil, '閱讀與跳轉歷史', {
     items = items,
     format = function(item)
-      return { { (item.time or ' 跳转') .. '  ', 'Comment' },
+      return { { (item.time or ' 跳轉') .. '  ', 'Comment' },
         { fn.fnamemodify(item.file, ':t') .. ':' .. item.pos[1] .. '  ', 'Directory' },
         { (item.scope or '') .. '  ', 'Function' }, { vim.trim(item.line), 'Normal' } }
     end,
-    layout = require('reading.ui').layout('搜文件、函数或上下文  ·  ↵ 返回'),
+    layout = require('reading.ui').layout('搜文件、函數或上下文  ·  ↵ 返回'),
   })
 end
 

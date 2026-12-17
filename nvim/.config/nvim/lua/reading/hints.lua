@@ -169,7 +169,7 @@ function M.toggle(buf, client)
     return
   end
   local ok, parser = pcall(vim.treesitter.get_parser, buf, 'python')
-  if not ok or not parser then return vim.notify('需要 Python 语法解析器') end
+  if not ok or not parser then return vim.notify('需要 Python 語法解析器') end
   local group = api.nvim_create_augroup('ReadingHints' .. buf, { clear = true })
   local state = { buf = buf, client = client, parser = parser, group = group, version = 0, seen = {},
     query = vim.treesitter.query.parse('python', [[

@@ -41,8 +41,8 @@ for ext, data in pairs(cases) do
   local path = vim.fn.getcwd() .. '/tests/reading/flow.' .. ext
   local nodes = graph.build(path, table.concat(vim.fn.readfile(path), '\n'), data[1], dir)
   local row = ext == 'lua' and 15 or 10
-  local left, right = find(nodes, 'total', row, '写入'), find(nodes, 'total', row, '读取')
-  assert(right.up[1].to == find(nodes, 'total', row - 1, '写入'))
+  local left, right = find(nodes, 'total', row, '寫入'), find(nodes, 'total', row, '讀取')
+  assert(right.up[1].to == find(nodes, 'total', row - 1, '寫入'))
   assert(#left.up == 2 and left.up[1].to == right)
   assert(find(nodes, 'total', row + 1).up[1].to == left)
   local result = inspect(left, true)
@@ -116,7 +116,7 @@ assert(inspect(find(nodes, 'y', 2), true)['1'] == dir .. '/lua/mod/init.lua')
 -- 同一个文件不能越过指定分析根目录。
 nodes = graph.build(dir .. '/lua/main.ts', [[import {inc} from '../lib'
 const a=inc(7)]], 'typescript', dir .. '/lua')
-assert(find(nodes, 'inc', 2).kind == '未解析调用')
+assert(find(nodes, 'inc', 2).kind == '未解析調用')
 
 -- 真实项目里遇到的切片、非 self 实例、Lua 多返回值、TS 默认导入和编译条件。
 nodes = graph.build('slice.py', [[

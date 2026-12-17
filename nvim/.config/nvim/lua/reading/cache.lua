@@ -42,7 +42,7 @@ function M.put(block, answer)
     return
   end
   if not block.explain then
-    vim.notify_once('无法写入译文缓存，本次仅保留在内存中', vim.log.levels.WARN)
+    vim.notify_once('無法寫入譯文緩存，本次僅保留在內存中', vim.log.levels.WARN)
   end
   if vim.tbl_count(memory) >= 128 then memory = {} end
   memory[block.key] = answer
