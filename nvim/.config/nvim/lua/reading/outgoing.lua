@@ -4,8 +4,19 @@ local fn, api = vim.fn, vim.api
 local ui = require('reading.ui')
 local python = require('reading.python_calls')
 local last = {}
+local clang_attached = setmetatable({}, { __mode = 'k' })
+local group = api.nvim_create_augroup('ReadingCallTree', { clear = true })
+-- clangd 在新文件加入后才可能知道跨文件的定义和调用者。
+api.nvim_create_autocmd('LspAttach', { group = group, callback = function(ev)
+  local client = vim.lsp.get_client_by_id(ev.data.client_id)
+  if not client or client.name ~= 'clangd' then return end
+  clang_attached[client] = {}
+  for _, tree in pairs(last) do
+    if tree.roots[1].client == client then tree.retry = true end
+  end
+end })
 api.nvim_create_autocmd({ 'TextChanged', 'TextChangedI', 'BufWritePost', 'FileChangedShellPost' }, {
-  group = api.nvim_create_augroup('ReadingCallTree', { clear = true }),
+  group = group,
   callback = function(ev)
     if vim.bo[ev.buf].buftype == '' and api.nvim_buf_get_name(ev.buf) ~= '' then last = {} end
   end,
@@ -63,9 +74,10 @@ function M.format(item)
   end
   local arrow = (n.loading or n.indexing) and '…' or n.cycle and '↻' or n.expanded and '▾'
     or (n.children and #n.children == 0) and '·' or '▸'
-  local stub = not n.native and (file:match('%.pyi$') or file:match('%.d%.[mc]?ts$') or n.runtime_key
+  local stub = not n.native and (n.declaration or file:match('%.pyi$') or file:match('%.d%.[mc]?ts$') or n.runtime_key
     or item.file:match('^/usr/include/.*%.h$') or item.file:find('/lua_ls/meta/', 1, true))
-  local prefix = n.binding and '別名' or item.origin and (stub and '聲明' or '定義') or '  '
+  local prefix = n.binding and '別名' or n.ts_candidate and '候選' or item.origin and (stub and '聲明' or '定義')
+    or n.candidate and '候選' or '  '
   local width = item.name_width or math.min(21, math.floor(vim.o.columns / 5))
   local gap = string.rep(' ', math.max(1, width - fn.strdisplaywidth(pad .. item.name)))
   local count = n.sites and #n.sites or 0
@@ -103,7 +115,10 @@ local function location(n, tree)
     local symbol = n.implementation or n.symbol
     item = lsp.results_to_items(n.client, { symbol })[1]
     -- 同名下游方法带上声明类，区分别名、同名方法和递归。
-    if tree.alias_names and (n.entry or tree.alias_names[item.name]) then
+    if n.owner then
+      item.name = n.owner .. '.' .. item.name
+    elseif n.candidate or n.entry or (tree.choices and not n.parent)
+      or (tree.alias_names and tree.alias_names[item.name]) then
       local owner = (symbol.detail or ''):match('^class (%S+)')
       if owner then item.name = owner .. '.' .. item.name end
     end
@@ -120,7 +135,7 @@ local function flatten(tree)
     local item = location(n, tree)
     if tree.project and n.parent and not ui.inside(item.file, tree.root) then return end
     item.node, item.origin = n, not n.parent
-    if item.origin and tree.alias_names then
+    if item.origin and (tree.alias_names or tree.choices) then
       candidates[#candidates + 1] = item
       width = math.max(width, fn.strdisplaywidth(item.name) + 2 * n.depth)
     end
@@ -248,14 +263,20 @@ local function preview(ctx, tree)
     ui.preview(ctx)
     ctx.preview:wo({ number = true, scrolloff = 0 })
     if not (ctx.item.site or ctx.item.incoming) and api.nvim_win_get_cursor(ctx.win)[1] == ctx.item.pos[1] then
-      api.nvim_win_call(ctx.win, function() vim.cmd('normal! zt') end)
+      api.nvim_win_call(ctx.win, function()
+        vim.cmd('normal! zt')
+        -- 保留紧贴定义的装饰器，便于区分重载声明和实现。
+        local row = fn.line('.')
+        if ctx.item.file:match('%.py$') and row > 1 and api.nvim_win_get_height(0) > 1
+          and fn.getline(row - 1):match('^%s*@') then fn.winrestview({ topline = row - 1 }) end
+      end)
     end
   end
 end
 
 -- 一个函数的多个重载可以返回相同的调用区间，同一行的不同列必须保留。
 function M.children(n, result, incoming)
-  local children, seen, stubs = {}, {}, {}
+  local children, seen, stubs, targets = {}, {}, {}, {}
   for _, call in ipairs(result) do
     local child = incoming and call.from or call.to
     local uri = incoming and child.uri or (n.implementation or n.symbol).uri
@@ -272,6 +293,11 @@ function M.children(n, result, incoming)
       if not edge.ranges[key] then
         table.insert(edge.node.sites, range)
         edge.ranges[key] = true
+        -- 同一处调用可能指向不同的类或多个重载，保留所有位置，不算成多次调用。
+        if not incoming and n.client.name == 'pyright' then
+          if targets[key] then targets[key].candidate, edge.node.candidate = true, true end
+          targets[key] = edge.node
+        end
       end
     end
   end
@@ -327,7 +353,28 @@ local function expand(tree, n, picker)
       return require('reading.runtime.lua_calls').query(n.client, tree.buf, n.symbol, tree.incoming, response,
         function() return tree.picker and not tree.picker.closed and api.nvim_buf_is_valid(tree.buf) end)
     end
-    local sent = n.client:request(method, { item = n.implementation or n.symbol }, response, tree.buf)
+    local params = { item = n.implementation or n.symbol }
+    local attached = clang_attached[n.client]
+    local function receive(err, calls)
+      -- 刚附加时 clangd 可能只返回当前文件的边。根节点只复查一次，避免缓存残缺的树。
+      if err or n.parent or not attached then return response(err, calls) end
+      vim.defer_fn(function()
+        if not tree.picker or tree.picker.closed or not api.nvim_buf_is_valid(tree.buf) then
+          return finish(nil, true)
+        end
+        local function checked(e, updated)
+          if e or type(updated) ~= 'table' or #updated < #(calls or {}) then
+            tree.retry = true
+          else
+            calls = updated
+            if clang_attached[n.client] == attached then clang_attached[n.client] = nil end
+          end
+          response(nil, calls)
+        end
+        if not n.client:request(method, params, checked, tree.buf) then checked(true) end
+      end, 250)
+    end
+    local sent = n.client:request(method, params, receive, tree.buf)
     if not sent then finish(nil) end
   end
   local function native_children(items)
@@ -389,12 +436,15 @@ end
 local function show(tree, picker)
   local function title() return tree.title .. (tree.project and ' · 項目內' or '') end
   local function reveal(p)
-    if p.input:get() ~= '' then p.input:set('') end
+    if p.input:get() ~= '' then p.input:set(''); return true end
   end
   local function right(p, item)
     if not item or item.site then return end
-    reveal(p)
-    expand(tree, item.node, p)
+    -- 清空搜索会让 Snacks 重新匹配并选中首行。先定位回原节点，
+    -- 异步回复时仍保留用户在等待期间移到的新位置。
+    local n = item.node
+    if reveal(p) and (not n.children or #n.children == 0) then ui.refresh(p, n) end
+    expand(tree, n, p)
   end
   local function left(p, item)
     if not item then return end
@@ -433,7 +483,8 @@ local function show(tree, picker)
       tree.selected = item and (item.site and item or item.node)
       if tree.picker == p then tree.picker = nil end
     end,
-    jump = { tagstack = true, reuse_win = true }, matcher = { sort_empty = false },
+    -- 跳转表属于窗口。复用其他分屏会让 Ctrl+o 回到那个窗口的旧位置。
+    jump = { tagstack = true, reuse_win = false }, matcher = { sort_empty = false },
     actions = { expand_call = right, collapse_call = left, call_sites = sites, project_calls = scope },
     win = win,
     layout = ui.layout('Ctrl+h/l 層級  ·  Ctrl+j/k 選擇  ·  Tab 調用點  ·  Ctrl+g 項目'),
@@ -443,22 +494,71 @@ local function show(tree, picker)
     if tree.selected or tree.roots[1].entry then ui.refresh(p, tree.selected or tree.roots[1]) end
     if tree.choices then return end
     for _, n in ipairs(tree.roots) do
-      if not n.children and not n.loading then expand(tree, n, p) end
+      if not n.ts_candidate and not n.children and not n.loading then expand(tree, n, p) end
     end
   end
+end
+
+-- clangd 的调用层级可能选中原型；宏上的 definition 又可能只指向宏本身。
+-- 先用同一个符号 ID 核实本编译单元的实现，跨文件实现再查索引。
+local function clang_root(buf, client, response, active, done)
+  local symbol = response.result[1]
+  local params = vim.lsp.util.make_position_params(0, client.offset_encoding)
+  local function finish(loc)
+    if not active() then return end
+    if loc and loc.uri and loc.range then
+      response.result[1] = vim.tbl_extend('force', symbol, {
+        uri = loc.uri, selectionRange = loc.range, range = loc.range,
+      })
+    else
+      response.declaration = true
+    end
+    done()
+  end
+  local function same(a, b)
+    return a and b and a.uri == b.uri and a.range and b.range and vim.deep_equal(a.range.start, b.range.start)
+  end
+  local sent = client:request('textDocument/symbolInfo', params, function(err, infos)
+    if not active() then return end
+    local info = not err and type(infos) == 'table' and infos[1]
+    if not info or not info.id or info.id ~= symbol.data then return done() end
+    if info.definitionRange then return finish(info.definitionRange) end
+    local decl = info.declarationRange
+    if not same(decl, { uri = symbol.uri, range = symbol.selectionRange }) then
+      return done()
+    end
+    if fn.expand('<cword>') ~= symbol.name then return finish() end
+    local requested = client:request('textDocument/definition', params, function(error, locations)
+      local loc = not error and type(locations) == 'table' and #locations == 1 and locations[1]
+      if not active() then return end
+      if not loc or same(loc, decl) then return finish() end
+      -- 同名包装宏的 definition 和 declaration 都指向宏，不能将宏行标为函数实现。
+      local checked = client:request('textDocument/declaration', params, function(e, declarations)
+        local target = not e and type(declarations) == 'table' and #declarations == 1 and declarations[1]
+        finish(same(target, decl) and loc or nil)
+      end, buf)
+      if not checked then finish() end
+    end, buf)
+    if not requested then finish() end
+  end, buf)
+  if not sent then done() end
 end
 
 local function open(buf, title, active, picker, incoming, source, interpreter, runtime, lua_client)
   local function prepared(results)
     if not active() then return end
-    local roots, keys = {}, { buf, api.nvim_buf_get_changedtick(buf), interpreter or '', source and source.version or '' }
-    local alias_names
+    local roots, keys = {}, { buf, title, api.nvim_buf_get_changedtick(buf), interpreter or '', source and source.version or '' }
+    local alias_names, partial
     for id, response in pairs(results) do
       local client = vim.lsp.get_client_by_id(id)
       if client and type(response.result) == 'table' then
+        partial = partial or response.partial
         local seen, stubs = {}, {}
         for i, symbol in ipairs(response.result) do
           local root = node(client, symbol, nil, nil, stubs)
+          root.declaration = response.declaration and i == 1
+          root.owner = response.owners and response.owners[i]
+          root.ts_candidate = response.owners and i > 1
           local path = response.paths and response.paths[i]
           local key = attach_aliases(root, path)
           if not seen[key] then
@@ -467,13 +567,14 @@ local function open(buf, title, active, picker, incoming, source, interpreter, r
               for _, hop in ipairs(path) do alias_names[hop.name] = true end
             end
             roots[#roots + 1] = root
-            keys[#keys + 1] = id .. ':' .. key
+            keys[#keys + 1] = id .. ':' .. key .. (root.declaration and ':decl' or '') .. (root.owner or '')
             seen[key] = true
           end
         end
       end
     end
     if #roots == 0 then return picker('lsp_definitions', '預覽定義', { include_current = true }) end
+    if partial then title = title .. ' · 尚有未核實位置'; keys[#keys + 1] = title end
     local key = table.concat(keys, '|')
     local kind = incoming and 'in' or 'out'
     local tree = last[kind]
@@ -481,7 +582,10 @@ local function open(buf, title, active, picker, incoming, source, interpreter, r
       local root = vim.fs.root(buf, '.git') or vim.fs.dirname(api.nvim_buf_get_name(buf))
       tree = { key = key, title = title, buf = buf, root = root, roots = roots, incoming = incoming,
         source = source, runtime = runtime, lua_client = lua_client, alias_names = alias_names }
-      if #roots > 1 and alias_names then
+      if #roots > 1 and roots[2].ts_candidate then
+        tree.choices = not incoming
+        tree.title = title .. ' · ' .. (#roots - 1) .. ' 個候選'
+      elseif #roots > 1 and (alias_names or roots[1].client.name == 'pyright') then
         tree.choices = true
         tree.title = title .. ' · ' .. #roots .. ' 個候選'
         table.sort(roots, function(a, b)
@@ -501,6 +605,21 @@ local function open(buf, title, active, picker, incoming, source, interpreter, r
     for id, response in pairs(results) do
       local client = vim.lsp.get_client_by_id(id)
       local symbol = type(response.result) == 'table' and response.result[1]
+      if client and client.name == 'ts_ls' and not response.err and symbol and #response.result == 1
+        and symbol.kind == vim.lsp.protocol.SymbolKind.Method then
+        return require('reading.typescript_calls').resolve(buf, client, response, active, function() prepared(results) end)
+      end
+      if client and client.name == 'clangd' and not response.err and symbol and #response.result == 1 then
+        return clang_root(buf, client, response, active, function() prepared(results) end)
+      end
+      if client and client.name == 'pyright' and not response.err and symbol and #response.result == 1
+        and symbol.kind == vim.lsp.protocol.SymbolKind.Method and symbol.uri:match('%.py$')
+        and symbol.name == fn.expand('<cword>') then
+        return python.methods(buf, client, symbol, active, function(items)
+          response.result = items
+          prepared(results)
+        end)
+      end
       if client and client.name == 'pyright' and not response.err
         and (not symbol or symbol.kind == vim.lsp.protocol.SymbolKind.Module) then
         local name = symbol and symbol.name or fn.expand('<cword>')

@@ -1,6 +1,7 @@
 -- 阅读导航按键触发，停留时仅使用已连接的语言服务。
 local M = {}
 local api, fn = vim.api, vim.fn
+local outgoing = require('reading.outgoing')
 
 local function picker(source, title, options)
   local opts = options or {}
@@ -98,7 +99,7 @@ local function navigate(source, title, method)
       if type(source) == 'function' then
         return source(buf, clients[1])
       elseif method == 'prepareCallHierarchy' then
-        return require('reading.outgoing').open(buf, title, active, picker, source == 'lsp_incoming_calls')
+        return outgoing.open(buf, title, active, picker, source == 'lsp_incoming_calls')
       elseif method == 'references' then
         return require('reading.references').open(buf, clients, active, picker)
       elseif method == 'hover' then

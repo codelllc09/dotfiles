@@ -52,6 +52,57 @@ function M.definition(uri, range, name, encoding, follow)
   if follow and prefix:match('^%s*$') then return nil, alias_target(line, first, last, encoding) end
 end
 
+local function requester(buf, client, active, fail)
+  return function(method, params, handle)
+    if not active() then return end
+    local sent = client:request('textDocument/' .. method, params, function(err, result)
+      if not active() then return end
+      if err then return fail() end
+      handle(type(result) == 'table' and result or {})
+    end, buf)
+    if not sent then fail() end
+  end
+end
+
+-- 联合类型的同名方法：Pyright 的调用层级可能只选中最后一个类。
+-- 在定义处分别确认实现，多个重载若指向同一实现，由调用树按位置去重。
+function M.methods(buf, client, primary, active, done)
+  local encoding = client.offset_encoding
+  local function fallback() done({ primary }) end
+  local request = requester(buf, client, active, fallback)
+  request('definition', vim.lsp.util.make_position_params(0, encoding), function(locations)
+    if #locations < 2 or #locations > 8 then return fallback() end
+    local items, positions = { primary }, {}
+    for _, loc in ipairs(locations) do
+      local uri, range = loc.targetUri or loc.uri, loc.targetSelectionRange or loc.range
+      if not uri or not uri:match('%.py$') or M.definition(uri, range, primary.name, encoding) ~= kinds.Function then
+        return fallback()
+      end
+      positions[#positions + 1] = { textDocument = { uri = uri }, position = range.start }
+    end
+    local function matches(pos, item)
+      return pos.textDocument.uri == item.uri and vim.deep_equal(pos.position, item.selectionRange.start)
+    end
+    local function known(item)
+      return vim.iter(positions):any(function(pos) return matches(pos, item) end)
+    end
+    if not known(primary) then return fallback() end
+    local function step(i)
+      local pos = positions[i]
+      if not pos then return done(items) end
+      if matches(pos, primary) then return step(i + 1) end
+      request('prepareCallHierarchy', pos, function(result)
+        local item = result[1]
+        if #result ~= 1 or item.kind ~= kinds.Method or item.name ~= primary.name
+          or item.uri ~= pos.textDocument.uri or not known(item) then return fallback() end
+        items[#items + 1] = item
+        step(i + 1)
+      end)
+    end
+    step(1)
+  end)
+end
+
 -- 先查赋值位置，再在原文件、原作用域内向 Pyright 查询右值的调用层级。
 -- 连续别名串行处理。候选不全、循环或超出预算时保留原始定义列表。
 function M.recover(buf, client, name, active, done)
@@ -61,15 +112,7 @@ function M.recover(buf, client, name, active, done)
     symbols[#symbols + 1] = symbol
     paths[#symbols] = path
   end
-  local function request(method, params, handle)
-    if not active() then return end
-    local sent = client:request('textDocument/' .. method, params, function(err, result)
-      if not active() then return end
-      if err then return done({}) end
-      handle(type(result) == 'table' and result or {})
-    end, buf)
-    if not sent then done({}) end
-  end
+  local request = requester(buf, client, active, function() done({}) end)
   local step
   local function definitions(params, word, path)
     request('definition', params, function(locations)

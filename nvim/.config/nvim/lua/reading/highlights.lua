@@ -22,6 +22,18 @@ local function clear()
   shown = nil
 end
 
+-- get_node 不会主动解析。高亮未启动或刚编辑时，先让语法树与本次 LSP 坐标一致。
+local function access_node(buf, row, col)
+  local parser = vim.treesitter.get_parser(buf)
+  if not parser then return end
+  if not parser:is_valid(true) then
+    -- 大文件不强制同步解析。暂用 LSP 结果，语法树就绪后重新分类。
+    if api.nvim_buf_get_offset(buf, api.nvim_buf_line_count(buf)) > 512 * 1024 then return nil, parser end
+    parser:parse()
+  end
+  return parser:named_node_for_range({ row, col, row, col })
+end
+
 -- ts_ls 有时把赋值也报为读，clangd 常把初始化报成普通文本。
 -- 只补全确切的赋值目标，不把 obj.field = ... 的 obj 算作写入。
 function M.access(buf, mark, encoding)
@@ -32,8 +44,8 @@ function M.access(buf, mark, encoding)
   local line = api.nvim_buf_get_lines(buf, start.line, start.line + 1, false)[1]
   if not line then return mark.kind end
   local col = vim.str_byteindex(line, encoding, start.character, false)
-  local ok, node = pcall(vim.treesitter.get_node, { bufnr = buf, pos = { start.line, col } })
-  if not ok or not node then return mark.kind end
+  local ok, node, pending = pcall(access_node, buf, start.line, col)
+  if not ok or not node then return mark.kind, pending end
   local parent = node:parent()
   if parent and (parent:type() == 'member_expression' or parent:type() == 'field_expression')
     and (parent:field('property')[1] == node or parent:field('field')[1] == node) then
@@ -50,7 +62,7 @@ end
 
 -- 统一转成 Neovim 行号和字节列，移动和着色共用同一份语义范围。
 local function ranges(buf, marks, encoding)
-  local rows = {}
+  local rows, pending = {}, nil
   for _, mark in ipairs(marks) do
     local start, stop = mark.range.start, mark.range['end']
     if start.line == stop.line then
@@ -59,18 +71,21 @@ local function ranges(buf, marks, encoding)
         local col = vim.str_byteindex(line, encoding, start.character, false)
         local last = vim.str_byteindex(line, encoding, stop.character, false)
         if last > col then
-          rows[#rows + 1] = { row = start.line + 1, col = col, stop = last, kind = M.access(buf, mark, encoding) }
+          local kind, deferred = M.access(buf, mark, encoding)
+          pending = pending or deferred
+          rows[#rows + 1] = { row = start.line + 1, col = col, stop = last, kind = kind }
         end
       end
     end
   end
   table.sort(rows, function(a, b) return a.row < b.row or (a.row == b.row and a.col < b.col) end)
-  cached = { buf = buf, tick = api.nvim_buf_get_changedtick(buf), rows = rows }
+  cached = { buf = buf, tick = api.nvim_buf_get_changedtick(buf), rows = rows, pending = pending }
   return rows
 end
 
 local function lookup(buf, pos)
   if cached and cached.buf == buf and cached.tick == api.nvim_buf_get_changedtick(buf) then
+    if cached.pending and cached.pending:is_valid(true) then cached = nil; return end
     for _, m in ipairs(cached.rows) do
       if m.row == pos[1] and pos[2] >= m.col and pos[2] < m.stop then return cached.rows end
     end

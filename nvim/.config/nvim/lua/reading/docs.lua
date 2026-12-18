@@ -216,16 +216,22 @@ function M.open(buf, client, active, pinned)
   end
   local existing = panels[origin]
   if existing then stop(existing) end
-  hover(client, buf, function(symbol, lines)
+  local seq = existing and existing.sequence
+  local cancel = hover(client, buf, function(symbol, lines)
+    if existing then
+      if seq ~= existing.sequence or not valid(existing) then return end
+      existing.cancel = nil
+    end
     if not active() then return end
     if not lines then return vim.notify('這裏沒有快速文檔') end
-    local doc = existing and valid(existing) and existing or new_panel(origin, #lines, false)
+    local doc = existing or new_panel(origin, #lines, false)
     -- Pi 的确认、项目授权和进度标记都应使用源码窗口。
     api.nvim_win_call(origin, function()
       doc.original = false
       update(doc, buf, symbol, lines, false)
     end)
   end)
+  if existing then existing.cancel = cancel end
 end
 
 return M

@@ -68,9 +68,17 @@ nvim '+call cursor(23, 9)' ~/dotfiles/nvim/tests/reading/profile.py
 
 Python 别名逐层列出赋值和实现，默认选中实现。`Ctrl+j/k` 选择任一行，回车进入。多个候选按类名和位置区分，`Ctrl+l` 展开。别名不计入调用次数，无法确认时保留原始定义。
 
-**书签**　输入 `[主线] 参数解析` 指定分组，直接输入名称放入默认组。编辑时清空可删除。`rb` 中按 `Tab` 切分组，`Ctrl+↑↓` 调整组内顺序。按 Git 仓库或所在目录存入 `stdpath('state')/reading/`。阅读停留点只在本次会话保留最近 80 处。
+在 Python 方法调用处，若 Pyright 只返回一个方法，另查最多 8 个定义位置，核对后按实现去重。下游同一个调用点对应多个目标时，列表用「候選」标出各处声明或实现。预览会保留定义前一行的装饰器。
 
-**语义范围**　Python 用 Pyright，Lua、JS/TS、C/C++ 按需启动本机语言服务。调用和读写取决于语言服务，动态调用可能漏报。引用按路径区分测试和项目，按位置匹配声明与读写。最多补查 10 个其他文件，缺少依据的标为「引用」。修改容器内容时，变量本身可能属于读。
+**书签**　输入 `[主线] 参数解析` 指定分组，直接输入名称放入默认组。编辑时清空可删除。删行使多个书签重合时，按 `rm` 先选择要编辑的书签。`rb` 中按 `Tab` 切分组，`Ctrl+↑↓` 调整组内顺序。按 Git 仓库或所在目录存入 `stdpath('state')/reading/`。阅读停留点只在本次会话保留最近 80 处。
+
+未保存时，书签预览跟随缓冲区，写入源文件后才同步已有书签的位置。新增书签会尝试定位到磁盘上的未改动行。若所在行是新增或改写的，或文件、缓冲区任一超过 512 KiB，则记录当前坐标，放弃编辑后可能需要重新定位。
+
+TypeScript 接口和抽象方法签名作为调用树根节点时，保留原声明，并核对语言服务给出的前 8 个实现位置。支持 512 KiB 以内的 .ts、.mts、.cts 方法定义，按类型或对象名区分候选。调用处的实际分派仍需结合上下文判断。
+
+C/C++ 的调用树根节点会用 clangd 的符号 ID 核对实现。clangd 新连接文件后，下一次根查询会在 250 毫秒后复查一次，减少初始索引不全的影响。跨文件实现可能要等语言服务索引到对应源文件后，回到调用处重新打开。只有原型时显示「聲明」。宏调用保留语言服务给出的目标，避免跳到同名宏。
+
+**语义范围**　Python 用 Pyright，Lua、JS/TS、C/C++ 按需启动本机语言服务。调用和读写取决于语言服务，动态调用可能漏报。引用按路径区分测试和项目，按位置匹配声明与读写。最多补查 10 个其他文件，缺少依据的标为「引用」。修改容器内容时，变量本身可能属于读。TS、JS、C 和 C++ 在有解析器时会核对赋值目标。缓冲区超过 512 KiB 时不强制同步解析，语法树未就绪前沿用语言服务的分类。
 
 **数据流**　用 Tree-sitter 静态分析 Python、Lua、TS、C。只读当前文件及项目内可解析的直接依赖链，最多 7 个文件、单文件 200 KiB、合计 512 KiB。支持相邻 Python 导入、Lua 模块、TS 相对具名导入、C 本地头文件和同名实现。循环展开一轮，分支和未解析调用显示候选。动态派发、指针别名和跨项目调用可能漏报。
 
@@ -117,14 +125,23 @@ nvim '+call cursor(6,22)' ~/dotfiles/nvim/tests/reading/runtime/probe.ts
 
 `rt`、`re` 再按一次收起。译注只显示在虚拟行，编辑时清除。`rt`、`rv`、`rk` 按正文哈希共用 `stdpath('cache')/reading/v1/` 下的 JSON，只存译文。解释只留在内存。
 
+Python 注释和文档字符串只需要 Python 解析器，无需额外高亮查询。普通模式识别模块、类和函数开头的单个字符串。长文档可在任意一行按 `rt`，`rv` 只取本屏完整片段。缺少解析器时可先选中文本再按 `rt`。
+
 仅缺少缓存或重做时运行 `pi --print`，默认模型可能联网计费。首次发送需确认，授权限本次会话和项目。禁用工具、项目上下文和会话保存。每次原文最多 20 段、12,000 字节。
 
 ## 回归测试
 
 本机使用 Neovim 0.12.6、Snacks `882c996`、Pyright 1.1.414、LuaLS 3.19.1、TypeScript Language Server 6.0.0、clangd 23.1.6。在 `dotfiles/nvim` 下运行，需要四种语言的解析器和语言服务。
 
+三项独立测试（`edge_cases.lua`、`clang_locations.lua`、`typescript_locations.lua`）保留 `-l` 启动时的屏幕尺寸。Neovim 0.12.6 在此模式下直接增大 `columns` 或 `lines` 不会同步扩大网格，分屏重绘可能触发断言。需要测试宽窄变化时，用实际终端缩放或附加 UI 的 `nvim_ui_try_resize`。测试状态放在 Nvim 自有临时目录，退出时自动清理。
+
 ```bash
 nvim --clean -l tests/reading/check.lua
+# 独立边界测试，Snacks 不在默认位置时用 SNACKS_RTP 指向其安装目录
+nvim --clean -l tests/reading/edge_cases.lua
+# 需要支持 outgoingCalls 和 symbolInfo 的 clangd
+nvim --clean -l tests/reading/clang_locations.lua
+nvim --clean -l tests/reading/typescript_locations.lua
 ~/.virtualenvs/main/bin/python -I tests/reading/test_cpython.py
 ~/.virtualenvs/main/bin/python -I tests/reading/test_runtime.py
 # 本机有上述 Primes 版本时可追加

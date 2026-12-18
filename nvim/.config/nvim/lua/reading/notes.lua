@@ -41,22 +41,45 @@ local function unfence(text)
   return vim.trim(text)
 end
 
+-- 不依赖高亮包对文档字符串的标记。只取模块、类和函数的首条语句，
+-- 跳过前置注释，避免把 f-string 表达式或字节串交给翻译。
+local function python_doc(node)
+  local stmt = node:parent()
+  local body = stmt:parent()
+  if body:type() ~= 'module' then
+    if body:type() ~= 'block' then return false end
+    local owner = body:parent():type()
+    if owner ~= 'class_definition' and owner ~= 'function_definition' then return false end
+  end
+  local prev = stmt:prev_named_sibling()
+  while prev and prev:type() == 'comment' do prev = prev:prev_named_sibling() end
+  local row, col = node:start()
+  return not prev and stmt:child_count() == 1 and fn.getline(row + 1):sub(col + 1):match([=[^[rRuU]?["']]=])
+end
+
 local function comments(screen)
   local row = fn.line('.') - 1
   local first = screen and fn.line('w0') - 1 or math.max(0, row - 30)
   local last = screen and fn.line('w$') or math.min(api.nvim_buf_line_count(0), row + 31)
   local parser = vim.treesitter.get_parser(0, nil, { error = false })
-  local query = parser and vim.treesitter.query.get(parser:lang(), 'highlights')
+  if not parser then return {} end
+  local python = parser:lang() == 'python'
+  local query = python and vim.treesitter.query.parse('python', [[
+    (comment) @comment
+    (expression_statement (string) @string.documentation)
+  ]]) or vim.treesitter.query.get(parser:lang(), 'highlights')
   if not query then return {} end
-  local tree = parser:parse({ first, last })[1]
+  local trees = parser:parse({ first, last })
+  local tree = trees and trees[1]
   if not tree then return {} end
   local blocks, previous = {}, nil
   for id, node in query:iter_captures(tree:root(), 0, first, last) do
     local name = query.captures[id]
-    if name:match('^comment') or name == 'string.documentation' then
+    if name:match('^comment') or (name == 'string.documentation' and (not python or python_doc(node))) then
       local start, col, finish = node:range()
-      if (not previous or start > previous.last) and start >= first and finish < last
-          and (not screen or fn.foldclosed(start + 1) == -1) then
+      -- 单条查询按光标命中的完整节点取文，不能用上下文窗口截掉长文档。
+      local complete = (start >= first and finish < last) or (not screen and start <= row and row <= finish)
+      if complete and (not previous or start > previous.last) and (not screen or fn.foldclosed(start + 1) == -1) then
         local text = comment_text(node, name)
         local whole = name:match('^comment') and start == finish and not fn.getline(start + 1):sub(1, col):find('%S')
         if previous and whole and previous.whole and start == previous.last + 1 then

@@ -73,6 +73,16 @@ local function item(doc, node, enc, fallback)
     local parent = node:parent():parent()
     if parent:type() == 'assignment_statement' then name = select(2, assignment(parent)) end
   end
+  if node and node:type() == 'function_definition' and not name then
+    local parent = node:parent()
+    -- 只有裸字段名可查引用；[key] 是键表达式，并不是函数名。
+    if parent:type() == 'field' and parent:child(0):type() == 'identifier' then name = field(parent, 'name') end
+    -- 回调没有可查引用的名字时，以函数自身区分调用者。用调用点会重新查到被调者。
+    if not name then
+      return { name = '匿名函數', anonymous = true, kind = 12, uri = doc.uri,
+        selectionRange = range(doc, node:child(0), enc), range = range(doc, node, enc) }
+    end
+  end
   name = name or fallback
   if not name then return end
   local span = range(doc, name, enc)
@@ -151,7 +161,7 @@ end
 
 function M.query(client, buf, symbol, upstream, done, active)
   local cache = {}
-  if symbol.module then return done(nil, {}) end
+  if symbol.module or symbol.anonymous then return done(nil, {}) end
   if upstream then return incoming(client, buf, symbol, cache, done) end
   local doc = file(symbol.uri, cache)
   local fn = doc and declared(point(doc, symbol.selectionRange.start, client.offset_encoding))

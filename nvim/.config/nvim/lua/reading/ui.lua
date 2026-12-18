@@ -35,6 +35,39 @@ function M.inside(path, root)
   return root and root ~= '/' and vim.startswith(path, root .. '/')
 end
 
+-- 持久化坐标可能来自已截短的文件。只为 Snacks 实际显示或选择的条目检查行数。
+function M.saved_resolver()
+  local counts = {}
+  return function(item)
+    local row, path = item.pos[1], item.file
+    if row <= 1 then return end
+    local last = counts[path]
+    if not last then
+      local stat = vim.uv.fs_stat(path)
+      if not stat or stat.type ~= 'file' then return end
+      local file = io.open(path, 'rb')
+      if not file then return end
+      local lines, tail = 0, 0
+      while lines < row do
+        local chunk = file:read(65536)
+        if not chunk then break end
+        local at = 0
+        while lines < row do
+          at = chunk:find('\n', at + 1, true)
+          if not at then break end
+          lines = lines + 1
+        end
+        tail = chunk:sub(-1) == '\n' and 0 or 1
+      end
+      file:close()
+      if lines >= row then return end
+      last = math.max(1, lines + tail)
+      counts[path] = last
+    end
+    if row > last then item.pos = { last, 0 } end
+  end
+end
+
 -- 只影响预览窗口，同一行有多处调用时能分辨具体位置。
 function M.clear_match(win)
   local id = vim.w[win].reading_match

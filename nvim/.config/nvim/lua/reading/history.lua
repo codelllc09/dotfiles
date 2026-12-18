@@ -2,6 +2,19 @@
 local M = {}
 local api, fn = vim.api, vim.fn
 local visits = {}
+local ns = api.nvim_create_namespace('reading.history')
+
+local function position(v)
+  if not v.anchor or not api.nvim_buf_is_loaded(v.source) then return v.pos end
+  local pos = api.nvim_buf_get_extmark_by_id(v.source, ns, v.anchor, {})
+  if #pos > 0 then v.pos = { pos[1] + 1, pos[2] } end
+  return v.pos
+end
+
+local function forget(index)
+  local v = table.remove(visits, index)
+  if v.anchor and api.nvim_buf_is_loaded(v.source) then api.nvim_buf_del_extmark(v.source, ns, v.anchor) end
+end
 
 local function snippet(buf, row)
   if not api.nvim_buf_is_loaded(buf) then return '' end
@@ -20,6 +33,10 @@ local function scope(buf, pos)
   return table.concat(scopes, '.')
 end
 
+local function anchor(buf, pos)
+  return api.nvim_buf_set_extmark(buf, ns, pos[1] - 1, pos[2], { strict = false })
+end
+
 local function record()
   if vim.bo.buftype ~= '' or vim.bo.filetype == 'bigfile' or vim.fn.mode() ~= 'n'
     or vim.w.snacks_picker_preview or api.nvim_win_get_config(0).relative ~= '' then return end
@@ -28,17 +45,19 @@ local function record()
   if file == '' or file:find('://', 1, true) then return end
   local pos = api.nvim_win_get_cursor(0)
   for i, old in ipairs(visits) do
-    if old.file == file and old.pos[1] == pos[1] then table.remove(visits, i); break end
+    if old.file == file and position(old)[1] == pos[1] then forget(i); break end
   end
   table.insert(visits, 1, {
+    source = buf, anchor = anchor(buf, pos),
     file = file, pos = pos, scope = scope(buf, pos), context = snippet(buf, pos[1]),
     line = fn.strcharpart(vim.trim(api.nvim_get_current_line()), 0, 400), time = os.date('%H:%M'),
   })
-  if #visits > 80 then table.remove(visits) end
+  if #visits > 80 then forget(#visits) end
 end
 
 function M.list(picker)
   local items, seen = {}, {}
+  local resolve = require('reading.ui').saved_resolver()
   local function add(item)
     local id = item.file .. ':' .. item.pos[1]
     if seen[id] then return end
@@ -50,11 +69,18 @@ function M.list(picker)
       if not item.context and vim.bo[b].filetype ~= 'bigfile' then
         item.scope, item.context = scope(b, item.pos), snippet(b, item.pos[1])
       end
-    elseif fn.filereadable(item.file) == 0 then return end
+    elseif fn.filereadable(item.file) == 0 then
+      return
+    else
+      item.resolve = resolve
+    end
     item.text = table.concat({ item.file, item.scope or '', item.context or item.line or '' }, ' ')
     items[#items + 1] = item
   end
-  for _, v in ipairs(visits) do add(vim.deepcopy(v)) end
+  for _, v in ipairs(visits) do
+    position(v)
+    add(vim.deepcopy(v))
+  end
   local jumps = require('snacks.picker.source.vim').jumps()
   for _, jump in ipairs(jumps) do
     if jump.file and jump.file ~= '' and jump.pos then
@@ -74,9 +100,24 @@ function M.list(picker)
 end
 
 function M.setup()
-  api.nvim_create_autocmd({ 'CursorHold', 'BufLeave' }, {
-    group = api.nvim_create_augroup('ReadingHistory', { clear = true }), callback = record,
-  })
+  local group = api.nvim_create_augroup('ReadingHistory', { clear = true })
+  api.nvim_create_autocmd({ 'CursorHold', 'BufLeave' }, { group = group, callback = record })
+  api.nvim_create_autocmd('BufReadPost', { group = group, callback = function(ev)
+    local file = api.nvim_buf_get_name(ev.buf)
+    for _, v in ipairs(visits) do
+      if not v.anchor and v.file == file and v.pos[1] <= api.nvim_buf_line_count(ev.buf) then
+        v.source, v.anchor = ev.buf, anchor(ev.buf, v.pos)
+      end
+    end
+  end })
+  api.nvim_create_autocmd('BufUnload', { group = group, callback = function(ev)
+    for _, v in ipairs(visits) do
+      if v.source == ev.buf then
+        position(v)
+        v.anchor = nil
+      end
+    end
+  end })
 end
 
 return M
