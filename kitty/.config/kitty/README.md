@@ -1,8 +1,8 @@
 # kitty 操作对照
 
-Fedora 44／niri · kitty 0.50.0 · WezTerm 20260901 nightly · 2026-11-12 核对。
+2026-12-23 核对 · Fedora 45 · Niri 26.04 · kitty 0.51.1 · WezTerm nightly `20261221_020340_d3ea91de`。
 
-以下比较这台机器的终端键位，合并同一键的大小写与符号别名。表中的“—”表示未绑定该终端动作。
+两边均使用 12 pt Maple Mono NF CN、斜体文楷、底部标签栏和 20,000 行回滚。`TERM` 在 WezTerm 为 `xterm-256color`，在 kitty 为 `xterm-kitty`。表中“—”表示未绑定该动作。
 
 ## 通用快捷键
 
@@ -11,6 +11,14 @@ Fedora 44／niri · kitty 0.50.0 · WezTerm 20260901 nightly · 2026-11-12 核�
 - `Ctrl+Shift+C`／`Ctrl+Shift+V` 复制到剪贴板／从剪贴板粘贴。`Ctrl+Shift+Home`／`Ctrl+Shift+End` 滚动到顶部／底部。
 - `Ctrl+Shift+O` 开工作区菜单。方向键选择，`Tab` 补全，`Enter` 切换或创建，`Esc` 取消。
 - `Ctrl+Shift+I` 开中文缓冲窗口。保存并离开编辑器后，草稿贴回原窗格，再手动发送。空稿直接关闭，回填失败可重试或复制草稿。
+
+## Pi 多图粘贴
+
+Pi 1.10.0、`pi-img-paste` 0.2.0，在两边的 Pi 全屏界面实测。
+
+- 每次复制一张图片，按 `Ctrl+V` 粘贴。连续三次得到 `[fig1][fig2][fig3]`。缩略图在输入框上方排列，窄窗自动换行。悬停预览，单击放大，`Esc` 返回。离线核对三份附件的顺序和内容均与原图一致。
+- 草稿缩略图需要开启图片显示并由 Pi 识别到 Kitty 图形协议。两边都满足。键盘协议独立，WezTerm 使用 `modifyOtherKeys`，kitty 使用 Kitty 键盘协议，`Shift+Enter` 和 `Ctrl+J` 均可换行。
+- `Ctrl+Shift+V` 由终端处理。复制多文件得到的 URI 列表与逐张复制图片不同，本次 WezTerm 测试只粘贴了文本。
 
 ## 窗口、标签页与窗格
 
@@ -46,7 +54,7 @@ WezTerm 另有 `Ctrl+Alt+Shift+5` 向右分割、`Ctrl+Alt+Shift+'` 向下分割
 | 粘贴鼠标选区（Primary Selection） | 中键。配置已释放 `Ctrl+Insert`／`Shift+Insert` | 中键、`Ctrl+Shift+S` 或 `Shift+Insert` |
 | 选 Unicode 字符 | `Ctrl+Shift+U`，选后复制到剪贴板及选区 | `Ctrl+Shift+U`，选后插入当前窗格 |
 
-WezTerm 的搜索和复制细节见 `~/.config/wezterm/copy-mode.md`。kitty 用内置分页器，鼠标选取后可按 `Ctrl+Shift+C` 复制。WezTerm 也绑定键盘上的专用 Copy／Paste 键。
+WezTerm 的搜索和复制细节见 `~/.config/wezterm/copy-mode.md`。kitty 使用 `less` 分页，已有选区时 `Ctrl+Shift+/` 会搜索选中的文本。
 
 ## 命令、设置与提示选取
 
@@ -66,19 +74,31 @@ kitty 另带 `Ctrl+Shift+A` 后接 `M`／`L`／`1`／`D` 的透明度键，目�
 
 | 操作 | WezTerm | kitty |
 |---|---|---|
-| 左键选取后 | 自动复制到剪贴板和选区 | 保留鼠标选区，用 `Ctrl+Shift+C` 写入剪贴板 |
+| 普通终端左键拖选文字 | 同时写入鼠标选区和剪贴板，覆盖刚复制的图片 | 只更新鼠标选区，剪贴板原图保留。按 `Ctrl+Shift+C` 才复制文字 |
 | 矩形选取 | `Alt`＋左键拖动 | `Ctrl+Alt`＋左键拖动。应用程序接管鼠标时再加 `Shift` |
 | 扩大选取 | `Shift`＋左键。矩形扩选再加 `Alt` | 右键或 `Shift`＋左键。应用程序接管鼠标时，用 `Shift`＋右键扩选 |
 | 打开链接 | 未形成选区时左键点击 | `Ctrl`＋左键。默认的 `Shift`／`Ctrl+Shift`＋左键也可打开 |
 | 拖动窗口 | `Ctrl+Shift` 或 `Super`＋左键拖动 | 窗口由 niri 移动。标签页可在标签栏上拖动重排 |
-| 触摸板／滚轮 | 普通滚动倍率为 0.5。全屏程序的替代画面步进为 2 | 触摸板 0.5 倍，鼠标滚轮倍率 2.5。由 kitty 的按整行滚动处理，禁用像素和惯性滚动 |
+| 触摸板／滚轮 | 未开启鼠标上报时，普通屏幕按 0.5 倍累积整行，备用屏幕每格发送两次方向键 | 触摸板 0.5 倍，滚轮 2.5 倍，按整行滚动，关闭像素和惯性滚动 |
 
 - kitty 另可用 Alt＋左键三击从行首选取，Ctrl+Alt＋左键三击从点击位置开始。应用程序接管鼠标时，再加 Shift。
 - kitty 的 `Ctrl+Shift`＋右键可显示被点击的命令输出。标签栏支持单击切换、双击改名、中键关标签页。双击空白或点 `+` 新建。 [kitty 鼠标与标签页操作](https://sw.kovidgoyal.net/kitty/overview/)
-- **工作区**在 WezTerm 是 mux workspace，在 kitty 是当前进程内的原生 session。kitty 标签栏随 session 筛选。另开独立 kitty 进程时，各自管理工作区。kitty 的名称最多 32 字且不可包含斜线。
-- **Rime** 的徽章和四种光标色一致。kitty 直接更新光标色。niri 下使用 Fcitx 5 状态、Rime 状态文件和系统 Caps Lock 指示灯。
-- **Agent** 状态点、未读数及通知由定时扫描更新。kitty 以实际取得焦点的窗格判定已读和抑制通知。状态存于 `~/.local/state/kitty-herd/`（或 XDG_STATE_HOME 下），每个进程各有 `current.<pid>.json`，历史为 `transitions.jsonl`。
-- **字体**沿用 Maple Mono NF CN 和斜体文楷。kitty 通过 Fontconfig 补缺字，WezTerm 使用配置中的回退顺序。
+- WezTerm 使用 mux **工作区**，选择器最多接收 32 个可打印 ASCII 字符。kitty 按进程管理 session，标签栏只列当前 session。[名称](terminal_state.py) 最多 32 个可打印字符，可用中文，不能含 `/`。
+- **分屏**为一左两右时，kitty 标签栏显示“旧”。WezTerm 当前缺少布局图标，分屏本身正常。
+- 两边的 **Rime** 徽章和四种光标色一致。kitty 直接更新光标色，WezTerm 在复制或搜索期间延后变色。
+
+## Agent 提醒
+
+两边按终端画面识别 Pi、Claude 和 Codex 的状态。以下在隔离桌面模拟 Pi 从工作中转为空闲，记录未读数与 `notify-send` 调用。
+
+| Pi 所在位置 | WezTerm | kitty |
+|---|---|---|
+| 另一窗口的活动窗格 | 0 条未读，无通知请求 | 1 条未读，请求通知 |
+| 当前窗口的非活动窗格 | 1 条未读，请求通知 | 1 条未读，请求通知 |
+
+Pi 1.10.0 的扩展选择框会漏报。提示行 `↑↓ navigate` 前有一格空白，两边都要求从第一列匹配。去掉空格后均识别为等待决定。
+
+WezTerm 快照在 `~/.local/state/wezterm-herd/current.json`。[kitty 监视器](agent_monitor.py) 按进程写入 `${XDG_STATE_HOME:-$HOME/.local/state}/kitty-herd/current.<pid>.json`。两边的状态变化都记在各自目录的 `transitions.jsonl`。
 
 ## 文件与部署
 

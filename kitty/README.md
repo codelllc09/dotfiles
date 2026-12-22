@@ -1,6 +1,8 @@
 # kitty
 
-kitty 0.50.0 是两套桌面的默认终端，使用 `splits` 布局。任一桌面模式的 `./install.sh` 都会部署 [kitty.conf](.config/kitty/kitty.conf)、[TERMINAL 环境变量](.config/environment.d/60-default-terminal.conf) 与 [XDG 默认终端](.config/xdg-terminals.list)。日常键位见[操作手册与 WezTerm 对照](.config/kitty/README.md)。
+kitty 是两套桌面的默认终端，使用 `splits` 布局。`./install.sh` 的三种桌面模式都部署 [kitty.conf](.config/kitty/kitty.conf)、[TERMINAL 环境变量](.config/environment.d/60-default-terminal.conf) 与 [XDG 默认终端](.config/xdg-terminals.list)。
+
+本机为 kitty 0.51.1。Niri 下 `Super+T` 启动 `kitty --single-instance`，复用进程中的工作区。键位、Pi 多图和后台提醒见[与 WezTerm 的操作对照](.config/kitty/README.md)。
 
 ## 字体
 

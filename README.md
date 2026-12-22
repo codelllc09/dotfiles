@@ -1,6 +1,6 @@
 # dotfiles
 
-Fedora 44 的 Niri 与 GNOME 个人配置。两套桌面共用终端、编辑器和文件管理器，各工具的部署步骤与快捷键见对应的 README。
+Fedora 上的 Niri 与 GNOME 个人配置。两套桌面共用终端、编辑器和文件管理器，各工具的部署步骤与快捷键见对应的 README。
 
 ## 新机部署
 
@@ -18,7 +18,7 @@ Fedora 44 的 Niri 与 GNOME 个人配置。两套桌面共用终端、编辑器
 
 | 用途 | 配置与操作指南 |
 |---|---|
-| 终端与 Shell | [kitty](kitty/README.md) · [Bash 与 ble.sh](bash/README.md) |
+| 终端与 Shell | [kitty](kitty/README.md) · [与 WezTerm 的操作对照](kitty/.config/kitty/README.md) · [Bash 与 ble.sh](bash/README.md) |
 | 编辑器 | [Emacs](emacs/README.md) · [Neovim](nvim/README.md) |
 | 文件管理器 | [Dolphin](kde/README.md) · [Yazi](yazi/README.md) |
 
