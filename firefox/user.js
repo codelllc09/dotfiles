@@ -119,6 +119,9 @@ user_pref("browser.toolbars.bookmarks.showOtherBookmarks", false);
 // 关闭用键盘移动网页文本光标的「光标浏览」模式。
 user_pref("accessibility.browsewithcaret", false);
 
+// 强制启用无障碍服务。
+user_pref("accessibility.force_disabled", -1);
+
 // 用鼠标中键启用自动滚动。
 user_pref("general.autoScroll", true);
 
