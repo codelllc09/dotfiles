@@ -3,7 +3,7 @@
 -- 规格：workspace.md（2026-09 推倒重来版）。本模块独立自包含，与其他模块零牵连。
 --
 -- 接口：
---   M.keys → Ctrl+Shift+O 拉起 ws-picker.lua 抽屉（top-level 底部分割，约 42% 高）
+--   M.keys → Ctrl+Shift+O 拉起底部选择器（Linux 用 LuaJIT，Windows 用 PowerShell 7）
 --   M.key_tables → {}（占位，主配置统一合并）
 -- 显示（update-right-status，本文件注册）：
 --   常态：`Workspace n/m: x`；flash 提示（删除反馈等）
@@ -34,6 +34,7 @@
 --    新建的 /tmp 文件。文件通道因此整体废弃（2026-09-09），本条仅作历史存档
 -- 诊断：/tmp/ws-debug.log
 local wezterm = require 'wezterm'
+local windows = wezterm.target_triple:find('windows', 1, true) ~= nil
 local M = {}
 
 local DBG_PATH = '/tmp/ws-debug.log'
@@ -41,6 +42,7 @@ local PICKER_SCRIPT = wezterm.config_dir .. '/ws-picker.lua'
 local PICKER_LUA = 'luajit' -- 系统已有 luajit，启动 ~3ms
 
 local function dbg(msg)
+  if windows then return end
   local f = io.open(DBG_PATH, 'a')
   if f then f:write(os.date('%H:%M:%S '), tostring(msg), '\n'); f:close() end
 end
@@ -233,7 +235,12 @@ local function open_drawer(window, pane)
       end
     end
   end)
-  local args = { PICKER_LUA, PICKER_SCRIPT, cur }
+  local args
+  if windows then
+    args = { 'pwsh.exe', '-NoLogo', '-NoProfile', '-File', wezterm.config_dir .. '/ws-picker.ps1', cur }
+  else
+    args = { PICKER_LUA, PICKER_SCRIPT, cur }
+  end
   for _, n in ipairs(ordered_names()) do
     local st = per_ws[n] or { tabs = 1, panes = 1 }
     args[#args + 1] = n .. ':' .. tostring(st.tabs) .. ':' .. tostring(st.panes)
@@ -250,7 +257,7 @@ local function open_drawer(window, pane)
     arm_poll(window, pane, true) -- fresh=true：開抽屜才重置 90s 計數（見 arm_poll 注）
   else
     dbg('split err: ' .. tostring(p2))
-    flash('drawer spawn failed (see ws-debug)')
+    flash(windows and '无法打开选择器，请检查 pwsh.exe' or 'drawer spawn failed (see ws-debug)')
   end
   render(window, pane)
 end

@@ -1,8 +1,13 @@
 # WezTerm
 
-WezTerm 是可选终端。2026-12-23 在 Fedora 45、Niri 26.04 上核对 [nightly `20261221_020340_d3ea91de`](https://github.com/wezterm/wezterm/commit/d3ea91de7c80dbf1d4833c1e636ca4c9efe42630)。[主配置](.config/wezterm/wezterm.lua) 使用 Maple Mono NF CN，斜体用 LXGW WenKai Mono，缺字回退至 Noto Sans Mono CJK SC。
+[同一份配置](.config/wezterm/wezterm.lua)按[运行平台](https://wezterm.org/config/lua/wezterm/target_triple.html)选择字体和辅助脚本。2026-12-23 验证了以下版本。
 
-## 单独部署
+| 平台 | WezTerm | 字体 |
+|---|---|---|
+| Fedora 45 · Niri 26.04 | [`20261221_020340_d3ea91de`](https://github.com/wezterm/wezterm/commit/d3ea91de7c80dbf1d4833c1e636ca4c9efe42630) | Maple Mono NF CN，斜体用 LXGW WenKai Mono，缺字回退到 Noto Sans Mono CJK SC |
+| Windows 11 | [`20261215-145125-d8534fdf`](https://github.com/wezterm/wezterm/commit/d8534fdfc9c359c2053c0cc331fadabfaf2570f9) | Maple Mono NF CN，缺字回退到微软雅黑 |
+
+## Linux 部署
 
 `./install.sh` 的桌面模式部署 kitty。首次单独部署 WezTerm 时，在仓库根目录用 Bash 逐个链接文件。已有同名项会报错并保留。
 
@@ -22,13 +27,26 @@ stow --no-folding --ignore='^README\.md$' -t "$HOME" wezterm
 
 `./install.sh all` 对 WezTerm 仅清理仍指向本仓库旧路径 `wezterm/.wezterm.lua` 的 `~/.wezterm.lua` 符号链接。
 
+## Windows 部署
+
+安装 PowerShell 7（`pwsh.exe`），将[配置目录](.config/wezterm)内的 `*.lua`、`*.ps1` 放到 [`%USERPROFILE%\.config\wezterm`](https://wezterm.org/config/files.html)。也可先在仓库根目录用 PowerShell 试运行。
+
+```powershell
+$config = (Resolve-Path -LiteralPath .\wezterm\.config\wezterm\wezterm.lua).Path
+wezterm.exe --config-file $config start --always-new-process
+```
+
+- [草稿窗](.config/wezterm/composer.ps1)在 `%TEMP%` 创建临时文件，用 `EDITOR` 指定的编辑器打开，默认 `nvim.exe`。保存退出后回填原窗格，默认不发送回车。
+- Agent 状态写入 `%LOCALAPPDATA%\wezterm-herd`，通知由 WezTerm 发送。小狼毫状态未接入，输入法徽章和光标变色停用。
+- Pi 1.10.0 配合 pi-img-paste 0.2.0 实测可连续粘贴三图。已核对 Kitty 图像放置记录及提交时的附件顺序。
+
 ## 升级后检查
 
 - 运行 `wezterm --version` 和 `wezterm show-keys`，再新开窗口检查配置错误。当前 nightly 使用 `config.mouse_scroll_alternate_buffer_emulation = 2`。在未开启鼠标上报的备用屏幕中，滚轮每格发送两次对应方向键。普通屏幕的滚动倍率另由 `WHEEL_V_FACTOR` 控制。
-- 分屏正常，但标签栏缺少布局图标。[主配置](.config/wezterm/wezterm.lua) 调用 `pane_layout.glyph`，[布局模块](.config/wezterm/pane_layout.lua) 导出的是 `layout_glyph`。
+- Windows 标签栏显示[分屏布局图标](.config/wezterm/pane_layout.lua)，Linux 保持原样，不显示该图标。
 
 ## 常用操作
 
-- `Ctrl+Shift+O` 选择或创建工作区，选择器依赖 LuaJIT。[工作区指南](.config/wezterm/workspace.md)
+- `Ctrl+Shift+O` 选择或创建工作区，`Ctrl+Shift+I` 打开草稿窗。[工作区指南](.config/wezterm/workspace.md)
 - `Ctrl+Shift+X` 进入复制模式，`Ctrl+Shift+F` 搜索终端历史输出。[搜索与复制模式](.config/wezterm/copy-mode.md)
-- 分屏、中文草稿、Pi 多图粘贴与后台提醒见[与 kitty 的操作对照](../kitty/.config/kitty/README.md)。
+- Linux 分屏、中文草稿、Pi 多图粘贴与后台提醒见[与 kitty 的操作对照](../kitty/.config/kitty/README.md)。

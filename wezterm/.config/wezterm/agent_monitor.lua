@@ -1,5 +1,5 @@
 -- ═══════════════════════════════════════════════════════════════
--- agent_monitor.lua — coding agent 状态监视（纯 WezTerm Lua，零外部进程）
+-- agent_monitor.lua — coding agent 状态监视（WezTerm Lua）
 -- （前身为 herd.lua，2026-09 v4 模块化改名；思路代号「牧群」= 看管一群 agent。
 --   运行时对外路径保留 herd- 前缀：~/.local/state/wezterm-herd/、
 --   /tmp/herd-debug.log——改名会与历史状态/诊断习惯断裂，故不动）
@@ -24,12 +24,10 @@
 -- 输出：~/.local/state/wezterm-herd/{current.json,transitions.jsonl}
 -- 诊断：/tmp/herd-debug.log（低频：setup/armed/chain die/mkdir）
 --
--- Windows 适配暂时搁置：本模块假设 Linux（notify-send、~/.local/state、
--- /dev/pts 等），在 Windows 上经 pcall 静默降级——tab 灯可能部分工作，
--- 通知/落盘无。真要在 Windows 部署时再做：通知改 powershell toast 或
--- wezterm 内建、状态目录改 wezterm.home_dir、检测层基本可直接复用。
+-- Windows：状态写入 %LOCALAPPDATA%\wezterm-herd，通知走 WezTerm。
 -- ═══════════════════════════════════════════════════════════════
 local wezterm = require 'wezterm'
+local windows = wezterm.target_triple:find('windows', 1, true) ~= nil
 local M = {}
 
 -- 运行期状态：[pane_id(number)] = {agent,state,since,rule,ctx,cost,cwd,tty,unread}
@@ -48,6 +46,7 @@ local APPS = {}
 local seen_src = {}
 
 local function dbg(msg)
+  if windows then return end
   local f = io.open('/tmp/herd-debug.log', 'a')
   if f then f:write(os.date('%H:%M:%S '), tostring(msg), '\n'); f:close() end
 end
@@ -56,7 +55,9 @@ end
 local TICK            = 1.0   -- 轮询间隔（秒）
 local SCAN_LINES      = 40    -- 刮屏窗口行数
 local BOTTOM_NONEMPTY = 15    -- 规则只看底部 N 个非空行（herdr 同款语义）
-local STATE_DIR       = (os.getenv('HOME') or '~') .. '/.local/state/wezterm-herd'
+local STATE_DIR = windows and ((os.getenv('LOCALAPPDATA') or wezterm.home_dir) .. '/wezterm-herd')
+  or ((os.getenv('HOME') or '~') .. '/.local/state/wezterm-herd')
+local TIMESTAMP = windows and '%Y-%m-%d %H:%M:%S' or '%F %T'
 
 -- ── agent 识别表：token 在 进程name / executable / argv前3项 里按整词匹配 ──
 -- 新增 agent：这里加一行 + 下方 MANIFESTS 加规则即可
@@ -130,7 +131,15 @@ local function candidates_of(info)
   local exe = basename(info.executable or '')
   if exe ~= '' then cands[#cands + 1] = exe end
   if type(info.argv) == 'table' then
-    for i = 1, math.min(#info.argv, 3) do cands[#cands + 1] = basename(info.argv[i]) end
+    for i = 1, math.min(#info.argv, 3) do
+      local arg = info.argv[i]
+      cands[#cands + 1] = basename(arg)
+      -- npm 安装的 Pi 在 Windows 上显示为 node.exe，入口文件名只有 cli.js。
+      if windows and type(arg) == 'string' and
+        arg:lower():gsub('\\', '/'):match('/pi%-coding%-agent/dist/cli%.js$') then
+        cands[#cands + 1] = 'pi'
+      end
+    end
   end
   return cands
 end
@@ -313,6 +322,12 @@ local function ensure_dir()
   local t = io.open(STATE_DIR .. '/.current.tmp', 'w')
   if t then
     t:close()
+  elseif windows then
+    dir_ensured = wezterm.run_child_process {
+      'pwsh.exe', '-NoProfile', '-NonInteractive', '-Command',
+      '[void][IO.Directory]::CreateDirectory((Join-Path ($env:LOCALAPPDATA ?? $HOME) "wezterm-herd"))',
+    }
+    return
   else
     local ok, _, code = os.execute("mkdir -p '" .. STATE_DIR .. "'")
     dbg('mkdir ok=' .. tostring(ok) .. ' code=' .. tostring(code))
@@ -333,9 +348,16 @@ local function write_current()
     table.sort(recs)
     local tmp = STATE_DIR .. '/.current.tmp'
     local f = io.open(tmp, 'w')
-    f:write('{"ts":', esc(os.date('%F %T')), ',"panes":[', table.concat(recs, ','), ']}')
+    f:write('{"ts":', esc(os.date(TIMESTAMP)), ',"panes":[', table.concat(recs, ','), ']}')
     f:close()
-    os.rename(tmp, STATE_DIR .. '/current.json')
+    local final = STATE_DIR .. '/current.json'
+    if not os.rename(tmp, final) and windows then
+      -- 目标已存在时先保留旧快照，替换失败则还原。
+      local old = final .. '.old'
+      if os.rename(final, old) then
+        if os.rename(tmp, final) then os.remove(old) else os.rename(old, final) end
+      end
+    end
   end)
 end
 
@@ -345,16 +367,20 @@ local function append_transition(rec)
     local f = io.open(STATE_DIR .. '/transitions.jsonl', 'a')
     f:write(string.format(
       '{"ts":%s,"pane":%s,"agent":%s,"from":%s,"to":%s,"ctx":%s,"cost":%s,"cwd":%s,"unread":%s}\n',
-      esc(os.date('%F %T')), tostring(rec.pane), esc(rec.agent), esc(rec.from),
+      esc(os.date(TIMESTAMP)), tostring(rec.pane), esc(rec.agent), esc(rec.from),
       esc(rec.to), num(rec.ctx), num(rec.cost), esc(rec.cwd or ''), num(rec.unread)))
     f:close()
   end)
 end
 
--- ── 桌面通知（GNOME notify-send，后台发出不阻塞 UI）──
+-- ── 桌面通知（Linux 用 notify-send，Windows 由对应窗口发送）──
 -- 仅两类事件弹：→ blocked（plugin 确认框等你）与 working→idle（跑完了）
 -- 正在看的 pane 不弹（你已经在看了）
-local function notify(title, msg, critical)
+local function notify(window, title, msg, critical)
+  if windows then
+    pcall(function() window:gui_window():toast_notification(title, msg, nil, 4000) end)
+    return
+  end
   pcall(os.execute, string.format(
     "notify-send -a wezterm-herd%s -i utilities-terminal '%s' '%s' >/dev/null 2>&1 &",
     critical and ' -u critical' or '',
@@ -403,7 +429,7 @@ end
 
 -- ── 核心：单 pane 状态更新 ──
 
-local function update(pid, agent, info, pane, focused)
+local function update(pid, agent, info, pane, focused, window)
   local prev = STATE[pid]
   local lines = bottom_lines(pane)
   local foot
@@ -446,9 +472,9 @@ local function update(pid, agent, info, pane, focused)
   -- 桌面通知：blocked 等你决策（critical）、跑完收工（normal）；聚焦中的 pane 不扰
   if not focused[pid] then
     if state == 'blocked' then
-      notify(string.format('%s · pane %d', agent, pid), '在等你决定', true)
+      notify(window, string.format('%s · pane %d', agent, pid), '在等你决定', true)
     elseif state == 'idle' and from == 'working' then
-      notify(string.format('%s · pane %d', agent, pid), '运行完成')
+      notify(window, string.format('%s · pane %d', agent, pid), '运行完成')
     end
   end
 end
@@ -490,7 +516,7 @@ local function scan()
                     seen_src[pid] = true
                     dbg(('identify via children: pane %d = %s'):format(pid, agent))
                   end
-                  update(pid, agent, info, pane, focused)
+                  update(pid, agent, info, pane, focused, w)
                 else
                   clear(pid) -- 前景进程不是已知 agent（退回 shell 等）
                 end

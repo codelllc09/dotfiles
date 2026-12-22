@@ -8,6 +8,7 @@
 -- 查表三层：精确 → 去尾版本号(python3.12→python) → 截首段(emacs-30.2-nw→emacs)
 -- 沿革：AI 输出通道丢 BMP 私有区字符（U+E000-F8FF）→ 表内该区一律转义书写
 local wezterm = require 'wezterm'
+local windows = wezterm.target_triple:find('windows', 1, true) ~= nil
 local M = {}
 local am_ok, agent_monitor = pcall(require, 'agent_monitor')
 if not am_ok then agent_monitor = nil end
@@ -96,6 +97,10 @@ local function app_label(tab)
   end
   if not name then return '·' end
   -- 三层查表：精确 → 去尾版本号(python3.12→python) → 截首段再归一(emacs-30.2-nw→emacs)
+  if windows then
+    name = (name:gsub('\\', '/'):match('([^/]+)$') or name):lower():gsub('%.exe$', '')
+    if name == 'pwsh' or name == 'powershell' or name == 'cmd' then return APP_ICON.sh end
+  end
   return APP_ICON[name]
       or APP_ICON[name:gsub('[%d.]+$', '')]
       or APP_ICON[(name:match('^([^-]+)') or name):gsub('[%d.]+$', '')]

@@ -2,7 +2,7 @@
 -- 機制:候選框閃爍源於 pi 流式輸出讓終端光標(=IME 錨點)逐幀移動,
 --   gnome-shell 對每次 zwp_text_input_v3 錨點變化都重排彈窗。
 --   把組字挪到本靜止小窗:焦點表面的錨點不動 → 不閃。
--- 流程:Ctrl+Shift+I 彈出緩衝窗 → 終端編輯器寫臨時文件(nano 自帶
+-- Linux 流程:Ctrl+Shift+I 彈出緩衝窗 → 終端編輯器寫臨時文件(nano 自帶
 --   ^A/^E/^K,vim 系自動注入同款映射;多行隨意;臨時文件在 /dev/shm,
 --   純內存零磁盤 I/O)→ 保存退出 = 整段粘貼進 pi 輸入框(默認不回車,
 --   回 pi 複查後按 Enter 發送;auto_submit=true 則自動回車直接發送);
@@ -20,7 +20,14 @@ local M = {}
 -- true : 保存退出後自動補回車,直接發送
 M.auto_submit = false
 
-local COMPOSER = wezterm.config_dir .. '/composer.sh'
+local function composer_args(pane_id)
+  if wezterm.target_triple:find('windows', 1, true) then
+    -- 使用正在运行的 WezTerm 自带的 CLI，避免从开始菜单启动时 PATH 不全。
+    return { 'pwsh.exe', '-NoLogo', '-NoProfile', '-File', wezterm.config_dir .. '/composer.ps1',
+      pane_id, wezterm.executable_dir .. '/wezterm.exe' }
+  end
+  return { 'bash', wezterm.config_dir .. '/composer.sh', pane_id }
+end
 
 local function destination(window, pane, pane_id)
   local tab = 'TAB?'
@@ -48,7 +55,7 @@ M.keys = {
       local pane_id = tostring(pane:pane_id())
       local ok, label = pcall(destination, window, pane, pane_id)
       window:perform_action(wezterm.action.SpawnCommandInNewWindow {
-        args = { 'bash', COMPOSER, pane_id },
+        args = composer_args(pane_id),
         set_environment_variables = {
           COMPOSE_AUTO_SUBMIT = M.auto_submit and '1' or '0',
           COMPOSE_DESTINATION = ok and label or ('窗格 #' .. pane_id),

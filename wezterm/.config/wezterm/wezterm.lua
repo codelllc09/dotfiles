@@ -33,32 +33,37 @@
 
 local wezterm = require 'wezterm'
 local config = wezterm.config_builder()
+local windows = wezterm.target_triple:find('windows', 1, true) ~= nil
 
 -- ── 外观 ──────────────────────────────────────
--- B方案：Maple Mono NF CN 单字体（英文+图标+中文全自带，严格 2:1）
--- 中文覆盖：CJK 基本区全量 20976 字；生僻字（扩展A/B）由 Noto 兜底
-config.font = wezterm.font_with_fallback {
-  'Maple Mono NF CN',
-  'Noto Sans Mono CJK SC',
-}
 config.font_size = 12.0
+if windows then
+  config.font = wezterm.font_with_fallback { 'Maple Mono NF CN', 'Microsoft YaHei' }
+else
+  -- B方案：Maple Mono NF CN 单字体（英文+图标+中文全自带，严格 2:1）
+  -- 中文覆盖：CJK 基本区全量 20976 字；生僻字（扩展A/B）由 Noto 兜底
+  config.font = wezterm.font_with_fallback {
+    'Maple Mono NF CN',
+    'Noto Sans Mono CJK SC',
+  }
 
--- ── 斜体 → 楷体（中文排版惯例：强调用楷体而非倾斜）──
--- nvim 的 render-markdown 给 *强调* 打 italic 属性，WezTerm 按下表换字体。
--- 用【LXGW WenKai Mono 等宽版】：拉丁严格半宽(500)、汉字全宽(1000)，
--- 与主字体 Maple(600/1200) 同比例，严格 2:1，逐字符宽度分类已实测一致
--- （仅 — … 两个两可字符为全宽，完整占格，不影响栅格）。
--- 注：①定义 font_rules 后，没匹配到的组合会退回 config.font（丢粗体），
---      所以四种组合要列全；②主字体自带 CJK 字形，文楷必须排最前才生效。
-local kai = wezterm.font_with_fallback { 'LXGW WenKai Mono', 'Maple Mono NF CN', 'Noto Sans Mono CJK SC' }
-local kai_bold = wezterm.font_with_fallback { 'LXGW WenKai Mono Medium', 'Maple Mono NF CN', 'Noto Sans Mono CJK SC' }
-config.font_rules = {
-  { intensity = 'Normal', italic = false, font = config.font },
-  { intensity = 'Normal', italic = true, font = kai },
-  { intensity = 'Bold',   italic = false,
-    font = wezterm.font_with_fallback { { family = 'Maple Mono NF CN', weight = 'Bold' }, 'Noto Sans Mono CJK SC' } },
-  { intensity = 'Bold',   italic = true, font = kai_bold },
-}
+  -- ── 斜体 → 楷体（中文排版惯例：强调用楷体而非倾斜）──
+  -- nvim 的 render-markdown 给 *强调* 打 italic 属性，WezTerm 按下表换字体。
+  -- 用【LXGW WenKai Mono 等宽版】：拉丁严格半宽(500)、汉字全宽(1000)，
+  -- 与主字体 Maple(600/1200) 同比例，严格 2:1，逐字符宽度分类已实测一致
+  -- （仅 — … 两个两可字符为全宽，完整占格，不影响栅格）。
+  -- 注：①定义 font_rules 后，没匹配到的组合会退回 config.font（丢粗体），
+  --      所以四种组合要列全；②主字体自带 CJK 字形，文楷必须排最前才生效。
+  local kai = wezterm.font_with_fallback { 'LXGW WenKai Mono', 'Maple Mono NF CN', 'Noto Sans Mono CJK SC' }
+  local kai_bold = wezterm.font_with_fallback { 'LXGW WenKai Mono Medium', 'Maple Mono NF CN', 'Noto Sans Mono CJK SC' }
+  config.font_rules = {
+    { intensity = 'Normal', italic = false, font = config.font },
+    { intensity = 'Normal', italic = true, font = kai },
+    { intensity = 'Bold',   italic = false,
+      font = wezterm.font_with_fallback { { family = 'Maple Mono NF CN', weight = 'Bold' }, 'Noto Sans Mono CJK SC' } },
+    { intensity = 'Bold',   italic = true, font = kai_bold },
+  }
+end
 config.color_scheme = 'Catppuccin Mocha'   -- 内置主题，可换 'Tokyo Night' / 'GitHub Dark' 等
 config.window_padding = { left = 6, right = 6, top = 4, bottom = 4 }
 config.hide_tab_bar_if_only_one_tab = false -- 状态栏常驻
@@ -89,7 +94,8 @@ local pl_ok, pane_layout = pcall(require, 'pane_layout')
 if not pl_ok then pane_layout = nil end
 local ai_ok, app_icon = pcall(require, 'app_icon')
 if not ai_ok then app_icon = nil end
-local rime_ok, rime = pcall(require, 'rime')
+local rime_ok, rime = false, nil
+if not windows then rime_ok, rime = pcall(require, 'rime') end
 if rime_ok then pcall(rime.setup, config) end
 local ws_ok, workspace = pcall(require, 'workspace')
 local ce_ok, compose = pcall(require, 'compose')
@@ -100,7 +106,7 @@ local ce_ok, compose = pcall(require, 'compose')
 --   rime.badge(window_id)     输入法徽章（焦点 tab 专用；非焦点固定 '·'）
 --   agent_monitor.tab_dot/unread agent 状态点与 QQ 式未读计数
 --   app_icon.label(tab)       TABn 程序图标（agent_monitor.app_name → 进程名 → '·'）
---   pane_layout.glyph(tab)    佈局碼象形字（N≥2 pane 才显示，药丸外暗灰）
+--   pane_layout.layout_glyph(tab)  Windows 分屏布局图标
 wezterm.on('format-tab-title', function(tab, tabs, panes, conf, hover, max_width)
   local badge = '·'
   if tab.is_active and rime_ok then pcall(function() badge = rime.badge(tab.window_id) end) end
@@ -116,11 +122,11 @@ wezterm.on('format-tab-title', function(tab, tabs, panes, conf, hover, max_width
     pcall(function() herd_dot = agent_monitor.tab_dot(tab) end)
     pcall(function() herd_unread = agent_monitor.tab_unread(tab) end)
   end
-  -- 佈局碼（v2.2）：N≥2 才顯示，暗灰；單格不顯示
+  -- Linux 保持原有标签宽度和内容，只有 Windows 显示分屏布局。
   local herd_code = ''
-  if pane_layout then
+  if windows and pane_layout then
     pcall(function()
-      local c = pane_layout.glyph(tab, panes)
+      local c = pane_layout.layout_glyph(tab, panes)
       if c and c ~= '' and c ~= '1' then herd_code = c end
     end)
   end
@@ -267,6 +273,7 @@ local enter_copy_mode_clean = wezterm.action_callback(function(window, pane)
   -- 全程留痕 /tmp/copy-debug.log；殭屍生產線(已隨 DIY picker 退役斷根)另見
   -- 「驗證抽屉死透才開層」修復
   local function clog(m)
+    if windows then return end
     local f = io.open('/tmp/copy-debug.log', 'a')
     if f then f:write(os.date('%T '), m, '\n'); f:close() end
   end

@@ -3,12 +3,12 @@
 -- 模块坏了只丢佈局碼显示，不影响其它。诊断：/tmp/wezterm-layout.log
 --
 -- 接口：
---   M.glyph(tab, panes) → 象形字（'吅'/'日'/'田'…；单格返回 '1'，调用方不显示）
---   （裸码导出 M.code 已随 2026-09-09 死代码清理移除：零调用方；glyph 内部即含回退）
+--   M.layout_glyph(tab, panes) → 象形字（单格为空，未命中时返回布局码）
 -- 渲染约定：主配置 format-tab-title 里 N≥2 才显示，暗灰，药丸外
 local wezterm = require 'wezterm'
 local M = {}
 local function dbg(msg)
+  if wezterm.target_triple:find('windows', 1, true) then return end
   local f = io.open('/tmp/wezterm-layout.log', 'a')
   if f then f:write(os.date('%H:%M:%S '), tostring(msg), '\n'); f:close() end
 end
