@@ -1,11 +1,13 @@
--- Rime 聯動：Fcitx5 的啟用狀態 + Rime 的中英、簡繁與大小寫。
+-- Rime 聯動：Linux 下的 Fcitx5／IBus，Windows 下的小狼毫。
 local wezterm = require 'wezterm'
 local M = {}
 local config_ref
 local focus
-local is_gnome = (os.getenv('XDG_CURRENT_DESKTOP') or ''):find('GNOME', 1, true)
+local windows = wezterm.target_triple:find('windows', 1, true) ~= nil
+local is_gnome = not windows and (os.getenv('XDG_CURRENT_DESKTOP') or ''):find('GNOME', 1, true)
 local runtime_dir = os.getenv('XDG_RUNTIME_DIR') or '/tmp'
-local mode_file = runtime_dir .. '/rime-mode'
+local mode_file = windows and ((os.getenv('LOCALAPPDATA') or wezterm.home_dir) .. '/wezterm-rime-mode')
+  or (runtime_dir .. '/rime-mode')
 
 local CURSOR_COLORS = {
   a = '#ccf5d7',
@@ -42,12 +44,16 @@ local function read_mode()
 end
 
 local function input_mode(window, engine)
-  if is_gnome or engine == 'rime' then return read_mode() end
-  if engine and engine:match('^keyboard%-') then
-    local _, leds = window:keyboard_modifiers()
-    return leds and leds:find('CAPS_LOCK', 1, true) and 'A' or 'a'
+  if windows then
+    local mode = read_mode()
+    if mode ~= 'a' then return mode end
+  elseif is_gnome or engine == 'rime' then
+    return read_mode()
+  elseif not (engine and engine:match('^keyboard%-')) then
+    return '·'
   end
-  return '·'
+  local _, leds = window:keyboard_modifiers()
+  return leds and leds:find('CAPS_LOCK', 1, true) and 'A' or 'a'
 end
 
 local function show_badge(window, window_id, mode)
@@ -97,7 +103,7 @@ wezterm.on('update-right-status', function(window)
   local state = focus
 
   local now = os.time()
-  if not is_gnome and state.probed_at ~= now then
+  if not windows and not is_gnome and state.probed_at ~= now then
     state.probed_at = now
     -- 單一非同步查詢，同時識別 Rime、直接輸入及其他引擎。
     local called, ok, output = pcall(wezterm.run_child_process, {

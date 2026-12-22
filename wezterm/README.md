@@ -37,8 +37,21 @@ wezterm.exe --config-file $config start --always-new-process
 ```
 
 - [草稿窗](.config/wezterm/composer.ps1)在 `%TEMP%` 创建临时文件，用 `EDITOR` 指定的编辑器打开，默认 `nvim.exe`。保存退出后回填原窗格，默认不发送回车。
-- Agent 状态写入 `%LOCALAPPDATA%\wezterm-herd`，通知由 WezTerm 发送。小狼毫状态未接入，输入法徽章和光标变色停用。
+- Agent 状态写入 `%LOCALAPPDATA%\wezterm-herd`，通知由 WezTerm 发送。
 - Pi 1.10.0 配合 pi-img-paste 0.2.0 实测可连续粘贴三图。已核对 Kitty 图像放置记录及提交时的附件顺序。
+
+### 小狼毫（可选）
+
+将 [wezterm_mode.lua](.config/wezterm/weasel/wezterm_mode.lua) 放入小狼毫用户目录的 `lua` 子目录。在各方案的 `*.custom.yaml` 中将下列对应项合入 `patch:`，然后重新部署小狼毫。
+
+| 方案 | 补丁 |
+|---|---|
+| 朙月拼音 `luna_pinyin` | `"engine/processors/@before 0": lua_processor@*wezterm_mode` |
+| 徐码 `xuma_L`，仅当首项是 `lua_processor@*codelllc09/mode_hint` | `"engine/processors/@0": lua_processor@*wezterm_mode` |
+
+在小狼毫 0.17.4（Rime 1.13.1）上，脚本按 [client_app](https://github.com/rime/weasel/blob/0.17.4/RimeWithWeasel/RimeWithWeasel.cpp#L462-L488) 筛选 WezTerm 会话，只将输入模式写入 `%LOCALAPPDATA%\wezterm-rime-mode`。
+
+焦点标签显示 `◆` 繁中、`◇` 简中、`a` 英文、`A` 英文且 Caps Lock 开启，光标同步变色。无有效状态时显示 `·`。切回已有窗口后，首个按键会刷新状态。用系统快捷键切到其他输入法时，可能保留上次状态。
 
 ## 升级后检查
 

@@ -94,8 +94,7 @@ local pl_ok, pane_layout = pcall(require, 'pane_layout')
 if not pl_ok then pane_layout = nil end
 local ai_ok, app_icon = pcall(require, 'app_icon')
 if not ai_ok then app_icon = nil end
-local rime_ok, rime = false, nil
-if not windows then rime_ok, rime = pcall(require, 'rime') end
+local rime_ok, rime = pcall(require, 'rime')
 if rime_ok then pcall(rime.setup, config) end
 local ws_ok, workspace = pcall(require, 'workspace')
 local ce_ok, compose = pcall(require, 'compose')
