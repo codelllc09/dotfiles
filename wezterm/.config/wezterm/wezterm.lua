@@ -228,7 +228,7 @@ config.mouse_bindings = {
   },
 }
 -- alt 屏（less/man 等無鼠標上報全屏程序）滾輪→方向鍵的步進：默認 3 → 2（≈0.33，對齊 0.35 手感）
-config.alternate_buffer_wheel_scroll_speed = 2
+config.mouse_scroll_alternate_buffer_emulation = 2
 
 -- ── 超链接规则：默认裸 URL + markdown 四种包裹形式 ──
 -- （自定义会整体替换默认表，故默认那条必须带上；Ctrl+点击打开，Fedora 走 xdg-open）
