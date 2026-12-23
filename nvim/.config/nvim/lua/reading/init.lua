@@ -2,6 +2,7 @@
 local M = {}
 local api, fn = vim.api, vim.fn
 local outgoing = require('reading.outgoing')
+local paths = require('reading.paths')
 
 local function picker(source, title, options)
   local opts = options or {}
@@ -16,7 +17,7 @@ end
 -- 单文件可能位于家目录或公共临时目录，避免从这些目录递归索引。
 local function project_dir(buf, markers)
   local function usable(path)
-    return path and path ~= '' and path ~= '/' and path ~= fn.expand('~')
+    return not paths.boundary(path)
       and path ~= '/tmp' and path ~= '/var/tmp' and path ~= vim.env.TMPDIR
   end
   local root = vim.fs.root(buf, { markers })
@@ -52,6 +53,11 @@ local function start_server(buf)
     config = { name = 'clangd', cmd = { 'clangd', '-j=1', '--background-index=0' } }
   else
     return
+  end
+  if ft == 'lua' and fn.has('win32') == 1 and fn.executable(config.cmd[1]) == 0 then
+    local pattern = '~/.vscode/extensions/sumneko.lua-*-win32-' .. jit.arch .. '/server/bin/lua-language-server.exe'
+    local servers = fn.glob(pattern, false, true)
+    if #servers > 0 then config.cmd[1] = servers[#servers] end
   end
   if fn.executable(config.cmd[1]) == 0 and fallback then
     config.cmd[1] = fn.expand('~/.emacs.d/tools/' .. fallback)

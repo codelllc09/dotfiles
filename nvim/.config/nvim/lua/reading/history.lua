@@ -1,6 +1,7 @@
 -- 阅读停留点只存在当前会话。合并原生跳转栈，按当前位置去重。
 local M = {}
 local api, fn = vim.api, vim.fn
+local paths = require('reading.paths')
 local visits = {}
 local ns = api.nvim_create_namespace('reading.history')
 
@@ -43,9 +44,9 @@ local function record()
   local buf = api.nvim_get_current_buf()
   local file = api.nvim_buf_get_name(buf)
   if file == '' or file:find('://', 1, true) then return end
-  local pos = api.nvim_win_get_cursor(0)
+  local pos, key = api.nvim_win_get_cursor(0), paths.key(file)
   for i, old in ipairs(visits) do
-    if old.file == file and position(old)[1] == pos[1] then forget(i); break end
+    if paths.key(old.file) == key and position(old)[1] == pos[1] then forget(i); break end
   end
   table.insert(visits, 1, {
     source = buf, anchor = anchor(buf, pos),
@@ -59,7 +60,7 @@ function M.list(picker)
   local items, seen = {}, {}
   local resolve = require('reading.ui').saved_resolver()
   local function add(item)
-    local id = item.file .. ':' .. item.pos[1]
+    local id = paths.key(item.file) .. ':' .. item.pos[1]
     if seen[id] then return end
     seen[id] = true
     local b = fn.bufnr(item.file)
@@ -103,9 +104,9 @@ function M.setup()
   local group = api.nvim_create_augroup('ReadingHistory', { clear = true })
   api.nvim_create_autocmd({ 'CursorHold', 'BufLeave' }, { group = group, callback = record })
   api.nvim_create_autocmd('BufReadPost', { group = group, callback = function(ev)
-    local file = api.nvim_buf_get_name(ev.buf)
+    local key = paths.key(api.nvim_buf_get_name(ev.buf))
     for _, v in ipairs(visits) do
-      if not v.anchor and v.file == file and v.pos[1] <= api.nvim_buf_line_count(ev.buf) then
+      if not v.anchor and paths.key(v.file) == key and v.pos[1] <= api.nvim_buf_line_count(ev.buf) then
         v.source, v.anchor = ev.buf, anchor(ev.buf, v.pos)
       end
     end

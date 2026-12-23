@@ -2,6 +2,7 @@
 local M = {}
 local fn, api = vim.fn, vim.api
 local ui = require('reading.ui')
+local paths = require('reading.paths')
 local python = require('reading.python_calls')
 local last = {}
 local clang_attached = setmetatable({}, { __mode = 'k' })
@@ -123,6 +124,7 @@ local function location(n, tree)
       if owner then item.name = owner .. '.' .. item.name end
     end
   end
+  item.file = paths.normalize(item.file)
   item.text = item.name .. ' ' .. fn.fnamemodify(item.file, ':t')
   local buf = fn.bufnr(item.file)
   if buf > 0 and api.nvim_buf_is_loaded(buf) then item.buf = buf end
@@ -133,7 +135,7 @@ local function flatten(tree)
   local items, candidates, width = {}, {}, 0
   local function visit(n)
     local item = location(n, tree)
-    if tree.project and n.parent and not ui.inside(item.file, tree.root) then return end
+    if tree.project and n.parent and not paths.relative(item.file, tree.root) then return end
     item.node, item.origin = n, not n.parent
     if item.origin and (tree.alias_names or tree.choices) then
       candidates[#candidates + 1] = item
@@ -143,6 +145,7 @@ local function flatten(tree)
       item.incoming = true
       -- 像原来的 ri 一样直接定位调用行，展开时仍使用调用者的函数定义。
       require('snacks.picker.source.lsp').add_loc(item, { uri = n.site_uri, range = n.sites[1] }, n.client)
+      item.file = paths.normalize(item.file)
     end
     items[#items + 1] = item
     if n.show_sites then
@@ -311,7 +314,7 @@ function M.locations(n)
   local rows = {}
   for _, loc in ipairs(vim.lsp.util.locations_to_items(locations, n.client.offset_encoding)) do
     rows[#rows + 1] = {
-      site = true, node = n, text = loc.text, line = loc.text, file = loc.filename,
+      site = true, node = n, text = loc.text, line = loc.text, file = paths.normalize(loc.filename),
       pos = { loc.lnum, loc.col - 1 }, end_pos = { loc.end_lnum, loc.end_col - 1 },
     }
   end

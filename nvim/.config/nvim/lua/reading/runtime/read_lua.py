@@ -1,13 +1,12 @@
 """LuaJIT rolling releases and PUC Lua source registrations."""
 import datetime
 import json
-import os
 import re
 import shutil
 import subprocess
 from pathlib import Path
 
-from source_index import extract, fetch, verified
+from source_index import extract, fetch, probe_env, verified
 
 
 def detect(request):
@@ -41,7 +40,7 @@ def detect(request):
         if any(Path(exe).resolve().is_relative_to(folder) for folder in request.get("folders", [])):
             return None
         output = subprocess.check_output([str(Path(exe).resolve()), "-v"], cwd="/", stderr=subprocess.STDOUT, timeout=3,
-                                         env={"PATH": os.environ["PATH"]}).decode()
+                                         env=probe_env()).decode()
         label = " ".join(output.split()[:2])
         if setting and not (label + ".").startswith(setting + (" " if setting == "LuaJIT" else ".")):
             return None
@@ -111,7 +110,7 @@ def jit_exports(dest, vm):
         for row, line in enumerate(file.read_text(errors="replace").splitlines(), 1):
             match = re.match(r"^[\w *]*?\b(lj_\w+)\(", line)
             if match and not line[0].isspace() and ";" not in line:
-                helpers[match[1]] = [str(file.relative_to(dest)), row, match.start(1), match[1], "C"]
+                helpers[match[1]] = [file.relative_to(dest).as_posix(), row, match.start(1), match[1], "C"]
     entries = {}
     for file in (dest / "src").glob("lib_*.c"):
         module = ""
@@ -125,7 +124,7 @@ def jit_exports(dest, vm):
             kind, name = match.groups()
             prefix = module + "_"
             public = module.replace("_", ".") + "." + name[len(prefix):] if name.startswith(prefix) else name
-            loc = [str(file.relative_to(dest)), row, match.start(2), name, kind]
+            loc = [file.relative_to(dest).as_posix(), row, match.start(2), name, kind]
             if kind.startswith("ASM"):
                 helper = re.search(r"\bIRCALL_(\w+)", line)
                 if helper and helper[1] in helpers:
@@ -155,7 +154,7 @@ def lua_exports(dest):
                 if body:
                     row = text.count("\n", 0, body.start(1)) + 1
                     col = body.start(1) - text.rfind("\n", 0, body.start(1)) - 1
-                    entries[prefix + public] = [str(file.relative_to(dest)), row, col, impl, "C"]
+                    entries[prefix + public] = [file.relative_to(dest).as_posix(), row, col, impl, "C"]
     return entries
 
 

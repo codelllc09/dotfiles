@@ -2,6 +2,7 @@
 import bisect
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -12,6 +13,14 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+
+def probe_env():
+    # Windows runtimes need SystemRoot. Keep NODE_OPTIONS and LUA_INIT out.
+    env = {"PATH": os.environ["PATH"]}
+    if os.name == "nt":
+        env["SystemRoot"] = os.environ["SystemRoot"]
+    return env
 
 
 def fetch(url, limit, path=None):

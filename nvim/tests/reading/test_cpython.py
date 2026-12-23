@@ -23,21 +23,41 @@ class Interpreter(unittest.TestCase):
             select = environment["select"]
             initial = select(case)
             project = root / ".venv"
+            binary = "Scripts/python.exe" if os.name == "nt" else "bin/python"
             project.mkdir()
             (project / "pyvenv.cfg").write_text("implementation = CPython")
-            self.assertEqual(select(case), (project / "bin/python", True))
+            self.assertEqual(select(case), (project / binary, True))
             os.environ["VIRTUAL_ENV"] = "/active"
-            self.assertEqual(select(case)[0], Path("/active/bin/python"))
+            self.assertEqual(select(case)[0], Path("/active") / binary)
             case["pythonPath"] = "${workspaceFolder}/.venv/bin/python"
             self.assertEqual(select(case), (project / "bin/python", True))
             (root / "pyproject.toml").write_text('[tool.pyright]\nvenvPath="."\nvenv="other"')
-            self.assertEqual(select(case), (root / "other/bin/python", True))
+            self.assertEqual(select(case), (root / "other" / binary, True))
             (root / "pyrightconfig.json").write_text('{// local\n"venvPath":".", "venv":"test",}')
-            self.assertEqual(select(case), (root / "test/bin/python", True))
+            self.assertEqual(select(case), (root / "test" / binary, True))
             for file in ("pyrightconfig.json", "pyproject.toml", ".venv/pyvenv.cfg"):
                 (root / file).unlink()
             del os.environ["VIRTUAL_ENV"], case["pythonPath"]
             self.assertEqual(select(case), initial)
+
+    @unittest.skipUnless(os.name == "nt", "Windows venv")
+    def test_windows_venv(self):
+        with tempfile.TemporaryDirectory() as folder, patch("subprocess.check_output") as run:
+            project = Path(folder) / ".venv"
+            exe = project / "Scripts/python.exe"
+            exe.parent.mkdir(parents=True)
+            exe.touch()
+            config = project / "pyvenv.cfg"
+            config.write_text("version = 3.12.7\n")
+            self.assertEqual(environment["select"]({"directory": folder, "pythonPath": str(exe)}), (exe, True))
+            self.assertEqual(environment["version_of"](exe, True), "3.12.7")
+            config.write_text("implementation = CPython\nversion_info = 3.13.3.final.0\n")
+            self.assertEqual(environment["version_of"](exe, True), "3.13.3")
+            for text in ("version = 3.13\n", "implementation = PyPy\nversion = 3.10.14\n"):
+                config.write_text(text)
+                with self.assertRaises(ValueError):
+                    environment["version_of"](exe, True)
+            run.assert_not_called()
 
     def test_project_interpreter_is_not_executed(self):
         with tempfile.TemporaryDirectory() as folder, patch("subprocess.check_output") as run:

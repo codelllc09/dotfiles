@@ -1,9 +1,9 @@
 -- 运行时版本绑定在这一棵树上。只在语言服务指向标准库声明时构建索引。
 local M = {}
 local api, fn = vim.api, vim.fn
-local worker = vim.fs.dirname(debug.getinfo(1, 'S').source:sub(2)) .. '/index.py'
-local python = fn.expand('~/.virtualenvs/main/bin/python')
-if fn.executable(python) == 0 then python = 'python3' end
+local paths = require('reading.paths')
+local worker = require('reading.worker')
+local script = vim.fs.dirname(debug.getinfo(1, 'S').source:sub(2)) .. '/index.py'
 local cache = fn.stdpath('cache') .. '/reading/runtime-1'
 -- 只为已下载的 V8 Torque、DynASM 文件补语法，预览和进入文件用同一规则。
 vim.filetype.add({ pattern = {
@@ -16,7 +16,8 @@ local Runtime = {}
 Runtime.__index = Runtime
 
 local function run(kind, input, build, done)
-  local cmd = { python, '-I', '-S', worker, kind }
+  local cmd = worker.command(script, kind)
+  if not cmd then return done(nil) end
   if build then cmd[#cmd + 1] = cache end
   local ok = pcall(vim.system, cmd, {
     stdin = vim.json.encode(input), timeout = build and 240000 or 5000,
@@ -31,18 +32,18 @@ local function run(kind, input, build, done)
 end
 
 function M.detect(buf, client, kind, done)
-  local path = api.nvim_buf_get_name(buf)
+  local path = paths.normalize(api.nvim_buf_get_name(buf))
   local folders, root = {}, vim.fs.root(path, '.git') or client.root_dir
   for dir in vim.fs.parents(path) do
-    if dir == fn.expand('~') or dir == '/' then break end
+    if paths.boundary(dir) then break end
     folders[#folders + 1] = dir
-    if dir == root then break end
+    if paths.key(dir) == paths.key(root) then break end
   end
   local opts = { folders = folders, path = path }
   if kind == 'lua' then
-    local home = vim.fs.dirname(vim.fs.dirname(vim.fs.dirname(vim.fs.dirname(worker))))
-    opts.nvim = vim.startswith(path, home .. '/') or vim.startswith(path, fn.stdpath('config') .. '/')
-      or vim.startswith(path, fn.stdpath('data') .. '/site/') or vim.startswith(path, vim.env.VIMRUNTIME .. '/')
+    local home = vim.fs.dirname(vim.fs.dirname(vim.fs.dirname(vim.fs.dirname(script))))
+    opts.nvim = (paths.relative(path, home) or paths.relative(path, fn.stdpath('config'))
+      or paths.relative(path, fn.stdpath('data') .. '/site') or paths.relative(path, vim.env.VIMRUNTIME)) ~= nil
     opts.setting = vim.tbl_get(client.settings or {}, 'Lua', 'runtime', 'version') or 'LuaJIT'
     opts.embedded, opts.arch = jit.version, jit.arch
   end
@@ -109,10 +110,10 @@ end
 
 function M.match(kind, symbol, files)
   if not symbol.uri:match('^file:') then return end
-  local file = vim.uri_to_fname(symbol.uri)
+  local file = paths.normalize(vim.uri_to_fname(symbol.uri))
   local row = symbol.selectionRange.start.line + 1
   if kind == 'lua' then
-    if not vim.startswith(file, fn.stdpath('cache') .. '/lua_ls/meta/') or fn.filereadable(file) == 0 then return end
+    if not paths.relative(file, fn.stdpath('cache') .. '/lua_ls/meta') or fn.filereadable(file) == 0 then return end
     local name = (fn.readfile(file, '', row)[row] or ''):match('^function%s+([%w_%.:]+)%s*%(')
     if name then return (name:gsub(':', '.')) end
   elseif kind == 'libc' then

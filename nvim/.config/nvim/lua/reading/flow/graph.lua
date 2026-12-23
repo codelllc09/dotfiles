@@ -1,6 +1,7 @@
 -- 有界、静态的 def-use 图。每次赋值产生一个新值；边记录赋值、实参和返回位置。
 local M = {}
 local ts = vim.treesitter
+local paths = require('reading.paths')
 
 local function field(node, key)
   return node and node:field(key)[1]
@@ -490,16 +491,21 @@ end
 
 -- 只读项目内显式导入的邻近源文件。使用编辑中的内容，不执行 import / require。
 M.limit = 200 * 1024
+local function realpath(path)
+  return paths.normalize(vim.uv.fs_realpath(path))
+end
+
 function M.build(path, source, lang, root)
   if #source > M.limit then error('數據流僅分析 200 KiB 以內的文件', 0) end
   local budget = { left = 40000 }
-  local main = parse(path, source, lang, budget)
-  local files, known, bytes = { main }, { [vim.uv.fs_realpath(path) or path] = main }, #source
-  root = root and vim.uv.fs_realpath(root)
+  local main = parse(paths.normalize(path), source, lang, budget)
+  local files, known, bytes = { main }, { [realpath(path) or path] = main }, #source
+  root = root and realpath(root)
+  if paths.boundary(root) then root = nil end
   local function load(file, relative, base)
-    if not root or root == '/' or root == vim.fn.expand('~') or not relative:match('^[%w_./%-]+$') then return end
+    if not root or not relative:match('^[%w_./%-]+$') then return end
     local path = vim.fs.joinpath(base or vim.fs.dirname(file.path), relative)
-    local real = vim.uv.fs_realpath(path)
+    local real = realpath(path)
     if not real or not vim.startswith(real, root .. '/') then return end
     if known[real] ~= nil then return known[real] end
     local stat = vim.uv.fs_stat(real)

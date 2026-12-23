@@ -71,7 +71,7 @@ def exports(dest, symbols):
     support = {}
     for path in dest.rglob("*.c"):
         text = path.read_text(errors="replace")
-        rel = str(path.relative_to(dest))
+        rel = path.relative_to(dest).as_posix()
         # A symbol whose implementation differs per architecture has a generic
         # reference body. Do not claim to know the compiler/IFUNC runtime choice.
         if STUB.search(text) or not members(rel):

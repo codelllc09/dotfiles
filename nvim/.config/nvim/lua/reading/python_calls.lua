@@ -1,6 +1,7 @@
 -- Pyright 有时只返回重导出的模块或别名所在的赋值行。
 local M = {}
 local fn, api = vim.fn, vim.api
+local paths = require('reading.paths')
 local kinds = vim.lsp.protocol.SymbolKind
 
 -- 只沿单纯的名称绑定追踪。工厂调用、下标、条件表达式等都不能当作实现。
@@ -35,7 +36,7 @@ function M.definition(uri, range, name, encoding, follow)
   local file = vim.uri_to_fname(uri)
   local buf = fn.bufnr(file)
   local line
-  if buf > 0 and api.nvim_buf_is_loaded(buf) and api.nvim_buf_get_name(buf) == file then
+  if buf > 0 and api.nvim_buf_is_loaded(buf) and paths.key(api.nvim_buf_get_name(buf)) == paths.key(file) then
     line = api.nvim_buf_get_lines(buf, a.line, a.line + 1, false)[1]
   elseif fn.filereadable(file) == 1 then
     line = fn.readfile(file, '', a.line + 1)[a.line + 1]

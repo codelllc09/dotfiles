@@ -24,6 +24,12 @@ def project_options(directory):
     return {}
 
 
+def interpreter(folder):
+    if os.name == "nt":
+        return folder / ("python.exe" if (folder / "python.exe").is_file() else "Scripts/python.exe")
+    return folder / "bin/python"
+
+
 def select(request):
     start = Path(request["directory"])
     root = Path(request.get("root") or start)
@@ -33,21 +39,21 @@ def select(request):
         base = options.get("venvPath") or request.get("venvPath")
         if options.get("venv") and base:
             base = Path(base.replace("${workspaceFolder}", str(root))).expanduser()
-            return directory / base / options["venv"] / "bin/python", True
+            return interpreter(directory / base / options["venv"]), True
         if project_env is None and (directory / ".venv/pyvenv.cfg").is_file():
-            project_env = directory / ".venv/bin/python"
+            project_env = interpreter(directory / ".venv")
         if directory == root or root not in start.parents:
             break
 
     explicit = request.get("pythonPath")
     if explicit:
         path = Path(explicit.replace("${workspaceFolder}", str(root))).expanduser()
-        if "/" not in explicit:
+        if "/" not in explicit and os.sep not in explicit:
             path = Path(shutil.which(explicit) or "")
         return root / path, not path.is_absolute() or path.is_relative_to(root)
     active = os.getenv("VIRTUAL_ENV") or os.getenv("CONDA_PREFIX")
     if active:
-        path = Path(active) / "bin/python"
+        path = interpreter(Path(active))
         return path, path.is_relative_to(root)
     if project_env:
         return project_env, True
@@ -61,6 +67,18 @@ def version_of(path, project):
         raise ValueError("interpreter unavailable")
     # Project files may point to arbitrary programs. Never run an executable
     # discovered there. A normal uv venv links to its installed interpreter.
+    if project and os.name == "nt":
+        # Windows venv uses a launcher. Only read metadata, never run a project binary.
+        config = exe.parent.parent / "pyvenv.cfg"
+        if exe.name.lower() == "python.exe" and exe.parent.name.lower() == "scripts" and config.is_file():
+            text = config.read_text(encoding="utf-8-sig")
+            implementation = re.search(r"^implementation\s*=\s*(\S+)", text, re.M)
+            if implementation and implementation[1].lower() != "cpython":
+                raise ValueError("unknown implementation")
+            match = re.search(r"^version(?:_info)?\s*=\s*(3\.\d+\.\d+(?:(?:a|b|rc)\d+)?)(?:\.final\.0)?\s*$", text, re.M)
+            if match:
+                return match[1]
+        raise ValueError("no exact CPython version in project metadata")
     if project and not re.fullmatch(r"python(?:3(?:\.\d+)?t?)?", exe.name):
         raise ValueError("unknown implementation")
     if project and exe.parent not in (Path("/usr/bin"), Path("/usr/local/bin")):

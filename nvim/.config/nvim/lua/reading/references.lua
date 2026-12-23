@@ -1,5 +1,6 @@
 local M = {}
 local ui = require('reading.ui')
+local paths = require('reading.paths')
 local fn = vim.fn
 
 local function key(uri, range)
@@ -7,8 +8,9 @@ local function key(uri, range)
 end
 
 function M.category(path, root)
-  if not ui.inside(path, root) then return '外部' end
-  local rel = path:sub(#root + 1):lower()
+  local rel = paths.relative(path, root)
+  if not rel then return '外部' end
+  rel = rel:lower()
   local name = fn.fnamemodify(rel, ':t')
   if rel:match('/tests?/') or rel:find('/__tests__/', 1, true) or name:match('^test_')
     or name:match('_test%.') or name:match('%.spec%.') or name:match('%.test%.') then return '測試' end
@@ -141,13 +143,14 @@ function M.open(buf, clients, active, picker)
         local id = key(loc.user_data.uri, loc.user_data.range)
         if not seen[id] then
           seen[id] = true
-          local category = M.category(loc.filename, root)
+          local file = paths.normalize(loc.filename)
+          local category = M.category(file, root)
           local role = definitions[id] and '聲明' or access[id] or '引用'
           local owner, start = M.owner(symbols[loc.user_data.uri], loc.user_data.range.start)
           result[#result + 1] = {
-            owner = owner, bucket = loc.filename .. ':' .. start,
-            text = table.concat({ owner, category, role, loc.filename, loc.text }, ' '), line = loc.text,
-            file = loc.filename, pos = { loc.lnum, loc.col - 1 }, end_pos = { loc.end_lnum, loc.end_col - 1 },
+            owner = owner, bucket = paths.key(file) .. ':' .. start,
+            text = table.concat({ owner, category, role, file, loc.text }, ' '), line = loc.text,
+            file = file, pos = { loc.lnum, loc.col - 1 }, end_pos = { loc.end_lnum, loc.end_col - 1 },
             role = role, access = access[id], category = category,
           }
         end

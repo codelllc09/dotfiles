@@ -1,4 +1,5 @@
 local M = {}
+local paths = require('reading.paths')
 
 function M.keys(bindings)
   local keys = {}
@@ -29,10 +30,6 @@ function M.layout(hint)
     { win = 'list', height = 0.42, min_height = 4 },
     { win = 'preview', border = 'top', title = ' ' .. hint .. ' ' },
   } }
-end
-
-function M.inside(path, root)
-  return root and root ~= '/' and vim.startswith(path, root .. '/')
 end
 
 -- 持久化坐标可能来自已截短的文件。只为 Snacks 实际显示或选择的条目检查行数。
@@ -84,7 +81,7 @@ function M.preview(ctx)
     local path = require('snacks.picker.util').path(ctx.item)
     local buf = vim.fn.bufnr(path)
     if buf > 0 and vim.api.nvim_buf_is_loaded(buf) and vim.bo[buf].buftype == ''
-      and vim.api.nvim_buf_get_name(buf) == path then ctx.item.buf = buf end
+      and paths.key(vim.api.nvim_buf_get_name(buf)) == paths.key(path) then ctx.item.buf = buf end
   end
   require('snacks.picker.preview').file(ctx)
   local first, last = ctx.item.pos, ctx.item.end_pos

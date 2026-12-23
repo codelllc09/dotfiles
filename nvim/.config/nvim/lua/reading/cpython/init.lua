@@ -1,11 +1,12 @@
 -- Python 的声明身份用于查调用者，C 的源码位置只负责预览、跳转和下游。
 local M = {}
 local fn, ts = vim.fn, vim.treesitter
+local paths = require('reading.paths')
 
 -- 不通过调用者拼写猜类型。只认 typeshed 标准库中的实际声明及它的词法作用域。
 function M.resolve(item, stubs)
   if not item or not item.uri:match('^file:') then return end
-  local path = vim.uri_to_fname(item.uri)
+  local path = paths.normalize(vim.uri_to_fname(item.uri))
   local module = path:match('/typeshed%-fallback/stdlib/(.+)%.pyi$') or path:match('/typeshed/stdlib/(.+)%.pyi$')
   if not module or fn.filereadable(path) == 0 then return end
   module = module:gsub('/__init__$', ''):gsub('/', '.')

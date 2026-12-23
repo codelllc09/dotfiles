@@ -37,6 +37,23 @@ vim.opt.showmode = false        -- 模式交给状态栏显示，避免重复的
 local config_dir = vim.fs.dirname(vim.fn.resolve(debug.getinfo(1, 'S').source:sub(2)))
 vim.opt.runtimepath:append(config_dir)
 
+local windows = vim.fn.has('win32') == 1
+if windows then
+  -- 优先使用已有 PATH。便携工具只对 Neovim 和子进程可见。
+  local tools = vim.fs.joinpath(vim.fn.stdpath('data'), 'tools')
+  for _, sub in ipairs({ 'node_modules/.bin', 'node_modules/@vscode/ripgrep-win32-' .. jit.arch .. '/bin', 'clangd/bin' }) do
+    local dir = vim.fs.joinpath(tools, sub)
+    if vim.fn.isdirectory(dir) == 1 then vim.env.PATH = vim.env.PATH .. ';' .. dir end
+  end
+  if vim.g.neovide then
+    vim.opt.guifont = 'Maple Mono NF CN:h12'
+    local function ime()
+      vim.g.neovide_input_ime = vim.fn.mode():match('^[ictR]') ~= nil
+    end
+    vim.api.nvim_create_autocmd({ 'UIEnter', 'ModeChanged' }, { callback = ime })
+  end
+end
+
 -- ### @syntax-colors 代码用经典 Vim 语法色，界面沿用 Neovim 默认主题
 local preview_colors
 do
@@ -153,7 +170,7 @@ vim.api.nvim_create_autocmd({ 'FocusGained', 'BufEnter', 'CursorHold' }, {
 
 -- ### @input-method Fcitx5 / IBus 输入法
 -- 非插入模式切回英文，插入模式由用户手动切换。
-do
+if not windows then
   local backends = {
     fcitx5 = {
       check = { 'fcitx5-remote', '--check' },
@@ -301,16 +318,19 @@ local function attach_markdown_file_icons(ctx)
       return
     end
 
-    if icon[1] ~= original_icon or path:sub(1, 2) == '//' then return end
-    if path:match('^%a[%w+.-]*:') then
+    if icon[1] ~= original_icon or path:sub(1, 2) == '//' or (windows and path:sub(1, 2) == '\\\\') then return end
+    if windows and path:match('^%a:[/\\]') then
+      path = path:gsub('\\', '/')
+    elseif path:match('^%a[%w+.-]*:') then
       path = path:match('^file://(/.*)$') or path:match('^file://localhost(/.*)$')
       if not path then return end
     end
 
     path = vim.uri_decode((path:gsub('\\(%p)', '%1')))
     if path:find('\0', 1, true) then return end
+    if windows then path = path:gsub('^/(%a:/)', '%1') end -- file:///C%3A/...
     local trailing_slash = path:sub(-1) == '/'
-    if path:sub(1, 1) ~= '/' and path:sub(1, 2) ~= '~/' then
+    if path:sub(1, 1) ~= '/' and path:sub(1, 2) ~= '~/' and not (windows and path:match('^%a:/')) then
       path = vim.fs.joinpath(vim.fs.dirname(vim.api.nvim_buf_get_name(ctx.buf)), path)
     end
     path = vim.fs.abspath(path)
@@ -909,7 +929,11 @@ vim.keymap.set({ 'n', 'x' }, '<Leader>r', reading_menu, { nowait = true, desc = 
 
 -- ### @terminal Snacks 终端
 local function focus_terminal()
-  snacks.terminal.focus()
+  if windows and vim.fn.executable('pwsh') == 1 then
+    snacks.terminal.focus(nil, { shell = { 'pwsh.exe', '-NoLogo' } })
+  else
+    snacks.terminal.focus()
+  end
 end
 
 vim.keymap.set({ 'n', 't' }, '<C-/>', focus_terminal, { desc = '打开或隐藏终端' })
@@ -1055,7 +1079,10 @@ vim.keymap.set({ 'n', 'x' }, '<Leader>ap', cli.prompt, { desc = '选择提示词
 -- ## @pi-ide 给 pi 提供编辑器上下文
 -- nvim 侧只把当前 buffer、光标、选区写进 $XDG_RUNTIME_DIR/pi-ide/<pid>.json，
 -- 由 pi 的 pi-ide-context 扩展读取并注入每条 prompt（/ide 连接、/ide off 断开）。
-vim.pack.add({ 'https://github.com/Andy8647/pi-ide-context' })
+-- 插件默认写 /tmp，Windows 无 Pi 运行时目录时不导出选区。
+if not windows or (vim.fn.isdirectory(vim.env.XDG_RUNTIME_DIR or '') == 1 and vim.fn.executable('pi') == 1) then
+  vim.pack.add({ 'https://github.com/Andy8647/pi-ide-context' })
+end
 
 -- ## @statusline 状态栏
 -- ### @lualine-theme lualine 插件与主题
@@ -1127,7 +1154,7 @@ vim.pack.add({ 'https://github.com/nvim-treesitter/nvim-treesitter' })
 -- Neovim 自带 c/lua/markdown/query/vim/vimdoc；其余 parser 声明式安装：
 -- 新机器部署后自动补齐（已装则跳过、无网络动作）。LaTeX 单独安装预生成 parser。
 -- 注意：vim.pack.update() 升级本插件后需跑 :TSUpdate 同步 parser 版本
-require('nvim-treesitter').install({
+local parsers = {
   -- 常用脚本与配置
   'bash', 'python', 'json', 'yaml', 'toml', 'ini', 'regex',
   -- Git / 构建 / 容器
@@ -1137,7 +1164,14 @@ require('nvim-treesitter').install({
   'html', 'css', 'javascript', 'typescript', 'tsx', 'sql', 'xml', 'csv', 'tsv',
   -- 文档
   'typst',
-})
+}
+-- Windows 缺少编译环境时，使用已有 DLL 和内置解析器，其余沿用传统语法高亮。
+local function can_build_parsers()
+  local function installed(cmd) return vim.fn.executable(cmd) == 1 end
+  return installed('tree-sitter') and installed('tar') and installed('curl')
+    and vim.iter({ 'cl', 'clang', 'gcc', 'cc' }):any(installed)
+end
+if not windows or can_build_parsers() then require('nvim-treesitter').install(parsers) end
 
 -- #### @treesitter-display Treesitter 高亮与折叠
 -- 任意普通文件只要已有对应 parser，就自动启用 Treesitter 高亮和折叠；

@@ -4,11 +4,23 @@ Neovim 的编辑、Git 和文档预览都在 [init.lua](.config/nvim/init.lua) �
 
 ## 新机部署
 
+Linux 和 Windows 共用同一份配置，已在 Neovim 0.13.0 验证。
+
+### Linux
+
 任一桌面模式的 `./install.sh` 都会部署 Neovim。若使用默认 XDG 路径，也可从仓库根目录用 GNU Stow 单独部署，跳过包说明与测试文档：
 
 ```bash
 stow --no-folding --ignore='^(README\.md|TODOLIST\.md|tests)$' -t "$HOME" nvim
 ```
+
+### Windows
+
+安装 Neovim 和 Git。将 [配置目录](.config/nvim) 整体复制为 `%LOCALAPPDATA%\nvim`，直接启动 `nvim` 或 `neovide`。Neovide 使用 Maple Mono NF CN。
+
+- 搜索和语言服务优先从 `PATH` 查找。也可把 npm 工具和 clangd 放在 `%LOCALAPPDATA%\nvim-data\tools` 下的 `node_modules` 和 `clangd\bin`。
+- 有 Tree-sitter CLI、C 编译器、tar 和 curl 时自动补齐解析器，否则使用内置解析器和已安装的 DLL。
+- 安装 Pi 且设有可用的 `XDG_RUNTIME_DIR` 时才导出编辑器上下文。
 
 ## 代码阅读
 

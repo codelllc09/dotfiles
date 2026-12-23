@@ -1,5 +1,6 @@
 -- 同一补丁版本共享一份只读索引；不同调用树、下载回调各自持有版本对象。
 local fn = vim.fn
+local worker = require('reading.worker')
 local M = {}
 local directory = vim.fs.dirname(debug.getinfo(1, 'S').source:sub(2))
 local cache = fn.stdpath('cache') .. '/reading/cpython'
@@ -19,11 +20,9 @@ function M.for_version(version)
   return index
 end
 
--- 运行工具的解释器与被查阅的解释器无关，避免老项目缺少 tomllib 等依赖。
-local python = fn.expand('~/.virtualenvs/main/bin/python')
-if fn.executable(python) == 0 then python = 'python3' end
-
 function M.for_buffer(buf, client, done)
+  local cmd = worker.command(directory .. '/environment.py')
+  if not cmd then return done(nil) end
   local config = client.config or {}
   local settings = (client.settings or {}).python or (config.settings or {}).python or {}
   local root = client.root_dir or config.root_dir
@@ -39,7 +38,7 @@ function M.for_buffer(buf, client, done)
     end
     done(nil)
   end
-  local ok = pcall(vim.system, { python, '-I', '-S', directory .. '/environment.py' }, {
+  local ok = pcall(vim.system, cmd, {
     stdin = vim.json.encode(context), env = config.cmd_env, timeout = 3000,
   }, vim.schedule_wrap(finish))
   if not ok then done(nil) end
@@ -114,7 +113,8 @@ function Index:prepare(done)
     vim.notify('CPython 索引損壞，請移走目錄後重試：' .. self.root, vim.log.levels.WARN)
     return done(false)
   end
-  if fn.executable('curl') == 0 or fn.executable(python) == 0 then
+  local cmd = worker.command(directory .. '/index.py', cache, self.version)
+  if not cmd or fn.executable('curl') == 0 or fn.executable(cmd[1]) == 0 then
     vim.notify('建立 CPython 索引需要 curl 和 Python 3.11+', vim.log.levels.WARN)
     return done(false)
   end
@@ -132,7 +132,7 @@ function Index:prepare(done)
     end
     for _, cb in ipairs(callbacks) do cb(ready) end
   end
-  local ok = pcall(vim.system, { python, '-I', '-S', directory .. '/index.py', cache, self.version }, {}, vim.schedule_wrap(finish))
+  local ok = pcall(vim.system, cmd, {}, vim.schedule_wrap(finish))
   if not ok then finish({ code = -1 }) end
 end
 

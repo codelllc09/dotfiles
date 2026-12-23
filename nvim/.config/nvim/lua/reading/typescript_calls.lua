@@ -1,6 +1,7 @@
 -- ts_ls 在接口调用处只给方法签名。implementation 返回的位置可能在未打开的文件中，
 -- 此时 prepareCallHierarchy 会返回空；按语法树核对名字和方法体后再作为独立候选。
 local api, ts = vim.api, vim.treesitter
+local paths = require('reading.paths')
 local M = {}
 
 local function document(uri, docs)
@@ -9,7 +10,7 @@ local function document(uri, docs)
   local file = vim.uri_to_fname(uri)
   local buf = vim.fn.bufnr(file)
   local lines
-  if buf > 0 and api.nvim_buf_is_loaded(buf) and api.nvim_buf_get_name(buf) == file then
+  if buf > 0 and api.nvim_buf_is_loaded(buf) and paths.key(api.nvim_buf_get_name(buf)) == paths.key(file) then
     if api.nvim_buf_get_offset(buf, api.nvim_buf_line_count(buf)) > 524288 then return end
     lines = api.nvim_buf_get_lines(buf, 0, -1, false)
   else

@@ -203,6 +203,19 @@ local function check_positions()
   assert(refs.category('/repo/sub/tests/lib.py', '/repo') == '測試')
   assert(refs.category('/repo/src/app.spec.ts', '/repo') == '測試')
   assert(refs.category('/repo-other/lib.py', '/repo') == '外部')
+  local paths = require('reading.paths')
+  if fn.has('win32') == 1 then
+    assert(refs.category([[c:\项目\Tests\lib.py]], 'C:/项目') == '測試')
+    assert(refs.category([[C:\项目二\lib.py]], 'c:/项目') == '外部')
+    assert(paths.key([[D:\Été\file.ts]]) == paths.key('d:/été/FILE.ts'))
+    assert(paths.normalize([[d:\$HOME\lib.ts]]) == 'D:/$HOME/lib.ts')
+    assert(paths.boundary('C:/') and paths.boundary([[\\host\share]]) and paths.boundary(vim.env.TEMP))
+    assert(not paths.boundary([[C:\项目]]))
+  else
+    assert(refs.category('/Repo/app.py', '/repo') == '外部')
+    assert(refs.category([[/repo/sub\tests\lib.py]], '/repo') == '項目')
+    assert(paths.normalize([[/repo/$HOME\file]]) == [[/repo/$HOME\file]])
+  end
   local file = dir .. '/calls.py'
   fn.writefile({ '名字 = len(a) - len(b)' }, file)
   local function range(col)
@@ -267,10 +280,31 @@ local function check_positions()
   api.nvim_buf_delete(buf, { force = true })
 end
 
+local function check_windows_venv()
+  if fn.has('win32') == 0 then return end
+  -- 通过真实的 stdin 管道传入非 ASCII 路径。空启动器只能靠读取元数据识别。
+  local root = dir .. '/中文 项目🔭'
+  local exe = root .. '/.venv/Scripts/python.exe'
+  fn.mkdir(vim.fs.dirname(exe), 'p')
+  fn.writefile({}, exe)
+  fn.writefile({ 'implementation = CPython', 'version_info = 3.13.3' }, root .. '/.venv/pyvenv.cfg')
+  local buf = api.nvim_create_buf(false, false)
+  api.nvim_buf_set_name(buf, root .. '/main.py')
+  local client = { root_dir = root, settings = { python = { pythonPath = exe } } }
+  local version, path
+  require('reading.cpython.source').for_buffer(buf, client, function(source, interpreter)
+    version, path = source and source.version or false, interpreter
+  end)
+  assert(vim.wait(5000, function() return version ~= nil end))
+  assert(version == '3.13.3' and vim.fs.normalize(path) == exe, vim.inspect({ version, path }))
+  api.nvim_buf_delete(buf, { force = true })
+end
+
 local function check()
   assert(vim.startswith(fn.stdpath('state'), dir .. '/'))
   assert(vim.startswith(fn.stdpath('cache'), dir .. '/'))
   check_builtin_calls()
+  check_windows_venv()
   check_runtime_declarations()
   assert(loadfile('tests/reading/graph.lua'))(dir)
   check_aliases()
@@ -282,7 +316,7 @@ local function check()
   assert(fn.maparg(' ro', 'n', false, true).desc == '它調用誰')
   local file = dir .. '/profile.py'
   fn.writefile(fn.readfile('tests/reading/profile.py'), file)
-  vim.cmd.edit(file)
+  vim.cmd.edit(fn.fnameescape(file))
   vim.bo.filetype = 'python'
   vim.treesitter.get_parser(0):parse()
   local sent, prompt, reply, cancelled
@@ -333,7 +367,8 @@ local function check()
   assert(not sent and #marks() == 2 and translation(marks()[2]) == '0 也是“有效”结果。')
   local root = fn.stdpath('cache') .. '/reading/v1/'
   local function files() return fn.glob(root .. '*/*.json', false, true) end
-  assert(#files() == 2 and fn.getfperm(files()[1]) == 'rw-------')
+  assert(#files() == 2)
+  if fn.has('win32') == 0 then assert(fn.getfperm(files()[1]) == 'rw-------') end
   for _, path in ipairs(files()) do
     local raw = table.concat(fn.readfile(path))
     assert(vim.json.decode(raw).translation and not raw:find('cached'))
@@ -469,7 +504,7 @@ local function check()
   assert(vim.wo.winbar == '')
   keys(' rh')
   assert(header().str:find('report'))
-  vim.cmd('new ' .. dir .. '/notes.md')
+  vim.cmd.new(fn.fnameescape(dir .. '/notes.md'))
   assert(vim.bo.filetype == 'markdown')
   assert(vim.wo.winbar == '')
   vim.cmd.enew()
@@ -492,7 +527,7 @@ local function check()
   assert(items()[1].pos[1] == 9)
   vim.cmd('silent write')
   vim.cmd.bwipeout()
-  vim.cmd.edit(file)
+  vim.cmd.edit(fn.fnameescape(file))
   assert(vim.b.reading_marks[1].label == label and items()[1].pos[1] == 9)
   label = '入口'
   keys('9G rm')
@@ -519,7 +554,7 @@ local function check()
   end)
   vim.cmd('silent write')
   vim.cmd.bwipeout()
-  vim.cmd.edit(file)
+  vim.cmd.edit(fn.fnameescape(file))
   assert(#items() == 3 and items()[1].label == '缓存' and items()[3].route == '默认')
 
   api.nvim_buf_set_lines(0, 0, -1, false, { "r'''Keep \"quoted\" text.", "Second line.'''", '"""See above."""' })

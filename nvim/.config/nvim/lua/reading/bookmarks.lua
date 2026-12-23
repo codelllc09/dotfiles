@@ -2,6 +2,7 @@
 local M = {}
 local api, fn = vim.api, vim.fn
 local ui = require('reading.ui')
+local paths = require('reading.paths')
 local ns = api.nvim_create_namespace('reading.bookmarks')
 local directory = fn.stdpath('state') .. '/reading'
 
@@ -14,7 +15,7 @@ local function project(buf)
   local file = api.nvim_buf_get_name(buf)
   local root = vim.fs.root(buf, '.git') or vim.fs.dirname(file)
   if not root or root == '' then root = fn.getcwd() end
-  return directory .. '/' .. fn.sha256(root) .. '.json'
+  return directory .. '/' .. fn.sha256(paths.key(root)) .. '.json'
 end
 
 local function load_marks(path)
@@ -50,12 +51,14 @@ local function place(buf, mark)
 end
 
 local function restore(buf)
-  if vim.bo[buf].buftype ~= '' or api.nvim_buf_get_name(buf) == '' then return end
+  if vim.bo[buf].buftype ~= '' then return end
+  local key = paths.key(api.nvim_buf_get_name(buf))
+  if key == '' then return end
   api.nvim_buf_clear_namespace(buf, ns, 0, -1)
   local path = project(buf)
   local local_marks = {}
   for _, mark in ipairs(load_marks(path) or {}) do
-    if mark.file == api.nvim_buf_get_name(buf) then
+    if paths.key(mark.file) == key then
       place(buf, mark)
       local_marks[#local_marks + 1] = mark
     end
@@ -112,12 +115,13 @@ local function save(buf, marks)
   local all = load_marks(path)
   if not all then return end
   local file = api.nvim_buf_get_name(buf)
+  local key = paths.key(file)
   local last, saved = 0, {}
   for _, mark in ipairs(all) do
     last = math.max(last, mark.order)
-    if mark.file == file then saved[mark.order] = mark.pos end
+    if paths.key(mark.file) == key then saved[mark.order] = mark.pos end
   end
-  all = vim.tbl_filter(function(mark) return mark.file ~= file end, all)
+  all = vim.tbl_filter(function(mark) return paths.key(mark.file) ~= key end, all)
   for _, mark in ipairs(marks) do
     if not mark.order then last = last + 1; mark.order = last end
     -- 编辑书签不应提交未保存的源文件位移。写入源文件时再同步 extmark。
@@ -182,9 +186,9 @@ local function swap(path, first, second)
   local function exchange(marks)
     local count = 0
     for _, m in ipairs(marks) do
-      if m.order == first.order and m.file == first.file then
+      if m.order == first.order and paths.key(m.file) == paths.key(first.file) then
         m.order, count = second.order, count + 1
-      elseif m.order == second.order and m.file == second.file then
+      elseif m.order == second.order and paths.key(m.file) == paths.key(second.file) then
         m.order, count = first.order, count + 1
       end
     end

@@ -7,7 +7,7 @@ import subprocess
 from collections import defaultdict
 from pathlib import Path
 
-from source_index import extract, fetch, verified
+from source_index import extract, fetch, probe_env, verified
 
 
 def project_version(folders):
@@ -52,8 +52,7 @@ def detect(request):
         if any(exe.is_relative_to(folder) for folder in request["folders"]):
             continue
         try:
-            info = json.loads(subprocess.check_output([str(exe), "-p", code], cwd="/", timeout=2,
-                                                       env={"PATH": os.environ["PATH"]}))
+            info = json.loads(subprocess.check_output([str(exe), "-p", code], cwd="/", timeout=2, env=probe_env()))
         except (subprocess.SubprocessError, OSError, ValueError):
             continue
         version, v8 = info["version"], info["v8"].split("-")[0]
@@ -82,7 +81,7 @@ def enabled(text, intl):
 def location(dest, path, text, match, kind):
     row = text.count("\n", 0, match.start(1)) + 1
     col = match.start(1) - text.rfind("\n", 0, match.start(1)) - 1
-    return str(path.relative_to(dest)), row, col, match[1], kind
+    return path.relative_to(dest).as_posix(), row, col, match[1], kind
 
 
 def exports(dest, intl):

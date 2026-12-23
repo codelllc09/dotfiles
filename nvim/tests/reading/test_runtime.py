@@ -97,6 +97,11 @@ class Runtime(unittest.TestCase):
                 patch("subprocess.check_output") as run:
             run.return_value = b'{"version":"27.5.3","v8":"17.1.2.3-node.1","intl":true}'
             before = read_node.detect(self.request)
+            env = run.call_args.kwargs["env"]
+            self.assertEqual(env["PATH"], os.environ["PATH"])
+            self.assertEqual(set(env), {"PATH", "SystemRoot"} if os.name == "nt" else {"PATH"})
+            if os.name == "nt":
+                self.assertEqual(env["SystemRoot"], os.environ["SystemRoot"])
             pin = self.put(".nvmrc", "v26")
             self.assertIsNone(read_node.detect(self.request))
             run.return_value = b'{"version":"26.2.1","v8":"16.1.2.3","intl":false}'
@@ -113,6 +118,7 @@ class Runtime(unittest.TestCase):
         self.put(base + "builtins/impl.tq", "transitioning builtin WheelSpin(x: Type): Number { return 0; }")
         self.put("lib/tools.js", "function spin() {}\nfunction hidden() {}\nmodule.exports = {\n  spin,\n};")
         matches = read_node.exports(self.root, True)
+        self.assertEqual(matches["Desk.spin"][0], base + "builtins/impl.cc")
         self.assertEqual(matches["Desk.spin"][1], 1)
         self.assertEqual(read_node.exports(self.root, False)["Desk.spin"][1], 2)
         self.assertEqual(matches["Wheel.spin"][4], "Torque")
