@@ -67,8 +67,21 @@ end
 config.color_scheme = 'Catppuccin Mocha'   -- 内置主题，可换 'Tokyo Night' / 'GitHub Dark' 等
 config.window_padding = { left = 6, right = 6, top = 4, bottom = 4 }
 config.hide_tab_bar_if_only_one_tab = false -- 状态栏常驻
-config.use_fancy_tab_bar = false           -- 复古细条（一行高的状态行，非花式标签栏）
-config.tab_bar_at_bottom = true           -- 放底部，紧邻打字区
+config.use_fancy_tab_bar = windows         -- Windows 圆角标签；Linux 仍用单行状态栏
+config.tab_bar_at_bottom = not windows     -- Windows 放顶部，其他平台保留底部状态栏
+if windows then
+  config.window_decorations = 'INTEGRATED_BUTTONS | RESIZE'  -- 窗口按钮并入深色标签栏
+  config.integrated_title_button_style = 'Windows'
+  config.integrated_title_button_alignment = 'Right'
+  config.show_close_tab_button_in_tabs = true
+  config.show_new_tab_button_in_tab_bar = true
+  config.window_frame = {
+    font = wezterm.font_with_fallback { 'Segoe UI', 'Microsoft YaHei UI', 'Maple Mono NF CN' },
+    font_size = 10.5,
+    active_titlebar_bg = '#11111b', inactive_titlebar_bg = '#11111b',
+    active_titlebar_fg = '#cdd6f4', inactive_titlebar_fg = '#9399b2',
+  }
+end
 
 -- ── 窗口標題欄嘗試退役（2026-09-09，實測否決）──
 -- 背景懸案：GNOME/Mutter 不給 Wayland 原生窗口 SSD；wezterm 默認值
@@ -129,6 +142,40 @@ wezterm.on('format-tab-title', function(tab, tabs, panes, conf, hover, max_width
       if c and c ~= '' and c ~= '1' then herd_code = c end
     end)
   end
+  if windows then
+    -- 自定义标题优先。agent_monitor 用空格触发刷新，不能把它当作标题。
+    local pane = tab.active_pane or {}
+    local title = (tab.tab_title or ''):match('^%s*(.-)%s*$')
+    if title == '' then title = pane.title or '' end
+    if not title:find('%S') then title = pane.foreground_process_name or '' end
+    title = title:gsub('%c', ' '):gsub('^%s+', ''):gsub('%s+$', '')
+    if title:lower():match('%.exe$') then
+      title = title:gsub('\\', '/'):match('([^/]+)$'):sub(1, -5)
+    end
+    local names = { pwsh = 'PowerShell', powershell = 'Windows PowerShell', cmd = '命令提示符' }
+    title = names[title:lower()] or (title ~= '' and title or 'WezTerm')
+    local limit = math.max(6, math.min(26, max_width - 5))
+    if wezterm.column_width(title) > limit then title = wezterm.truncate_right(title, limit - 1) .. '…' end
+
+    -- 首格留给内置标签控件决定背景和悬停色，避免旧状态栏的色块遮住圆角。
+    local els = { { Text = ' ' } }
+    if label ~= '·' and utf8.len(label) == 1 then
+      els[#els + 1] = { Foreground = { Color = tab.is_active and '#89b4fa' or '#9399b2' } }
+      els[#els + 1] = { Text = label .. '  ' }
+      els[#els + 1] = { Foreground = 'Default' }
+    end
+    els[#els + 1] = { Text = title .. '  ' }
+    if badge ~= '·' then els[#els + 1] = { Text = badge .. '  ' } end
+    if herd_code ~= '' then els[#els + 1] = { Text = herd_code .. '  ' } end
+    for _, e in ipairs(herd_dot) do els[#els + 1] = e end
+    if #herd_unread > 0 then
+      els[#els + 1] = { Foreground = { Color = '#f38ba8' } }
+      for _, e in ipairs(herd_unread) do
+        if e.Text then els[#els + 1] = e end
+      end
+    end
+    return els
+  end
   if tab.is_active then
     local els = {
       { Background = { Color = '#313244' } },  -- 焦点 tab 药丸底色
@@ -181,6 +228,19 @@ config.colors.tab_bar = {
   new_tab = { bg_color = '#1e1e2e', fg_color = '#6c7086' },
   new_tab_hover = { bg_color = '#1e1e2e', fg_color = '#b4befe' },
 }
+
+if windows then
+  local colors = config.colors or {}
+  colors.tab_bar = {
+    background = '#11111b',
+    active_tab = { bg_color = '#1e1e2e', fg_color = '#f2f3ff' },
+    inactive_tab = { bg_color = '#11111b', fg_color = '#a6adc8' },
+    inactive_tab_hover = { bg_color = '#292939', fg_color = '#e6e9ff' },
+    new_tab = { bg_color = '#11111b', fg_color = '#cdd6f4' },
+    new_tab_hover = { bg_color = '#313244', fg_color = '#ffffff' },
+  }
+  config.colors = colors
+end
 
 -- 官方 QuickSelect（Ctrl+Shift+Q）：保持主題默認外觀。label 疊繪在匹配串
 -- 首格是硬編碼（無留白/位移選項）；2026-09 曾試「亮芯片 vs 暗高亮」配色分離

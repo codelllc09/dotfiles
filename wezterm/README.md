@@ -56,7 +56,7 @@ wezterm.exe --config-file $config start --always-new-process
 ## 升级后检查
 
 - 运行 `wezterm --version` 和 `wezterm show-keys`，再新开窗口检查配置错误。当前 nightly 使用 `config.mouse_scroll_alternate_buffer_emulation = 2`。在未开启鼠标上报的备用屏幕中，滚轮每格发送两次对应方向键。普通屏幕的滚动倍率另由 `WHEEL_V_FACTOR` 控制。
-- Windows 标签栏显示[分屏布局图标](.config/wezterm/pane_layout.lua)，Linux 保持原样，不显示该图标。
+- Windows 顶部标签栏集成窗口按钮，优先显示自定义标题，并显示[分屏布局图标](.config/wezterm/pane_layout.lua)。Linux 使用底部单行栏，显示 `TABn` 和程序图标。
 
 ## 常用操作
 

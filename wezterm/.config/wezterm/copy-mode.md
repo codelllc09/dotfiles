@@ -5,7 +5,7 @@
 ## 总览
 
 - 普通模式下用 `Shift+PageUp`／`Shift+PageDown` 翻页，`Ctrl+Shift+Home`／`Ctrl+Shift+End` 到顶／底。
-- `Ctrl+Shift+X` 进入复制模式，`Ctrl+Shift+F` 直接搜索。右下角黄色徽章显示 `COPY-MODE` 或 `SEARCH-MODE`。
+- `Ctrl+Shift+X` 进入复制模式，`Ctrl+Shift+F` 直接搜索。标签栏右侧的黄色徽章显示 `COPY-MODE` 或 `SEARCH-MODE`。
 - 复制模式中 `Esc` 或 `/` 打开搜索。搜索时 `Esc` 返回并清除选区，`Tab` 返回并保留匹配选区。
 - 在复制模式按 `y` 复制后可继续浏览。按 `Q`（`Shift+Q`）清空搜索词并退出，保留视口位置。`q`、`:`、`Ctrl+G`、`Ctrl+C` 均无动作。
 

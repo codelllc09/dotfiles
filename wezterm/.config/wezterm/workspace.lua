@@ -103,6 +103,8 @@ local function render(window, pane)
         { Foreground = { Color = C.dim } }, { Text = ': ' },
         { Foreground = { Color = C.accent } }, { Text = cur },
       }
+      -- Windows 顶栏只在工作区有区分意义时显示；下方模式提示仍然保留。
+      if windows and #names == 1 and cur == 'default' then els = {} end
     end
     -- 複製/搜索模式徽章（2026-09-08）：主配置 format-tab-title 完全接管了標題渲染，
     -- 默認 "Copy Mode" 前綴不顯示——右欄黃色徽章補回模式指示。僅徽章、
@@ -120,6 +122,14 @@ local function render(window, pane)
     if flash_msg then
       els[#els + 1] = { Foreground = { Color = C.red } }
       els[#els + 1] = { Text = ' ✗' .. flash_msg }
+    end
+    if windows then
+      -- 空状态不绘制占位空格，避免最小化按钮左侧出现异色竖条。
+      if #els == 0 then
+        window:set_right_status('')
+        return
+      end
+      table.insert(els, 1, { Background = { Color = '#11111b' } }) -- 同 Windows 标题栏
     end
     els[#els + 1] = { Text = ' ' }
     window:set_right_status(wezterm.format(els))
