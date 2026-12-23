@@ -35,6 +35,44 @@ local wezterm = require 'wezterm'
 local config = wezterm.config_builder()
 local windows = wezterm.target_triple:find('windows', 1, true) ~= nil
 
+if windows then
+  -- Store 的专用别名不含版本号。io.open 打不开这种别名，用 glob 判断是否存在。
+  local dirs = {}
+  local function add(root, suffix)
+    if root and root ~= '' then dirs[#dirs + 1] = root .. suffix end
+  end
+  local appdata = os.getenv('LOCALAPPDATA')
+  add(appdata, [[\Microsoft\WindowsApps\Microsoft.PowerShell_8wekyb3d8bbwe]])
+  add(appdata, [[\Programs\PowerShell\7]])
+  add(os.getenv('ProgramFiles'), [[\PowerShell\7]])
+  add(os.getenv('ProgramFiles(x86)'), [[\PowerShell\7]])
+  -- 兼容自定义安装目录。跳过相对路径和可能指向同一 Store 别名的 WindowsApps。
+  for entry in (os.getenv('PATH') or ''):gmatch('[^;]+') do
+    local dir = entry:gsub('^"(.-)"$', '%1'):gsub('/', '\\'):gsub('\\+$', '')
+    if dir:match('^%a:\\') and not dir:lower():find([[\microsoft\windowsapps]], 1, true) then
+      dirs[#dirs + 1] = dir
+    end
+  end
+
+  local shell = (os.getenv('SystemRoot') or 'C:\\Windows') .. [[\System32\cmd.exe]]
+  for _, dir in ipairs(dirs) do
+    local found, paths = pcall(wezterm.glob, 'pwsh.exe', dir)
+    if found and #paths > 0 then
+      local exe = dir .. [[\pwsh.exe]]
+      -- 文件存在不代表能启动。每个进程只探测一次，避免输入法触发重载时重复启动。
+      local key = 'pwsh_ok:' .. exe:lower()
+      local ok = wezterm.GLOBAL[key]
+      if ok == nil then
+        local called, success, out = pcall(wezterm.run_child_process, { exe, '--version' })
+        ok = called and success and out:match('^PowerShell%s+%d+%.') ~= nil
+        wezterm.GLOBAL[key] = ok
+      end
+      if ok then shell = exe; break end
+    end
+  end
+  config.default_prog = { shell }
+end
+
 -- ── 外观 ──────────────────────────────────────
 config.font_size = 12.0
 if windows then

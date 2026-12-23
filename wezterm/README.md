@@ -29,14 +29,15 @@ stow --no-folding --ignore='^README\.md$' -t "$HOME" wezterm
 
 ## Windows 部署
 
-安装 PowerShell 7（`pwsh.exe`），将[配置目录](.config/wezterm)内的 `*.lua`、`*.ps1` 放到 [`%USERPROFILE%\.config\wezterm`](https://wezterm.org/config/files.html)。也可先在仓库根目录用 PowerShell 试运行。
+将[配置目录](.config/wezterm)内的 `*.lua`、`*.ps1` 放到 [`%USERPROFILE%\.config\wezterm`](https://wezterm.org/config/files.html)。也可先在仓库根目录用 PowerShell 试运行。
 
 ```powershell
 $config = (Resolve-Path -LiteralPath .\wezterm\.config\wezterm\wezterm.lua).Path
 wezterm.exe --config-file $config start --always-new-process
 ```
 
-- [草稿窗](.config/wezterm/composer.ps1)在 `%TEMP%` 创建临时文件，用 `EDITOR` 指定的编辑器打开，默认 `nvim.exe`。保存退出后回填原窗格，默认不发送回车。
+- [默认 shell](.config/wezterm/wezterm.lua) 优先使用 Microsoft Store 稳定版 PowerShell，再查找用户安装目录、系统安装目录和 `PATH` 中的独立版 `pwsh.exe`。均不可用时启动系统 `cmd.exe`。版本探测结果在进程内缓存，更换安装后重启 WezTerm。
+- 工作区选择器和草稿窗仍需 `PATH` 中的 PowerShell 7。[草稿窗](.config/wezterm/composer.ps1)在 `%TEMP%` 创建临时文件，用 `EDITOR` 指定的编辑器打开，默认 `nvim.exe`。保存退出后回填原窗格，默认不发送回车。
 - Agent 状态写入 `%LOCALAPPDATA%\wezterm-herd`，通知由 WezTerm 发送。
 - Pi 1.10.0 配合 pi-img-paste 0.2.0 实测可连续粘贴三图。已核对 Kitty 图像放置记录及提交时的附件顺序。
 
