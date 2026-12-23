@@ -71,6 +71,9 @@ if windows then
     end
   end
   config.default_prog = { shell }
+  -- 提高 Windows 重绘上限，小块输出无需等待合并定时器。
+  config.max_fps = 120
+  config.mux_output_parser_coalesce_delay_ms = 0
 end
 
 -- ── 外观 ──────────────────────────────────────

@@ -20,7 +20,7 @@
 --      → 由 GUI 高频事件 + 渲染路径（tab_dot/tab_unread/app_name）懒启动
 --
 -- v4 拆分：佈局碼（layout_code/layout_glyph/LAYOUT_GLYPH）已拆至 layout.lua；
---          标题程序名（APPS 每秒缓存 + M.app_name）供 appicon.lua 取名
+--          标题程序名（APPS 缓存 + M.app_name）供 app_icon.lua 取名
 -- 输出：~/.local/state/wezterm-herd/{current.json,transitions.jsonl}
 -- 诊断：/tmp/herd-debug.log（低频：setup/armed/chain die/mkdir）
 --
@@ -36,8 +36,7 @@ local M = {}
 local STATE = {}
 
 -- 标题程序名缓存：[pane_id(number)] = agent名 或 前景进程 basename
--- （scan 每秒对全量 pane 刷新；供 wezterm.lua 的「TABn APPNAME」取名——
---   套壳启动（npm run claude）时也能出 claude 而非 node）
+-- Linux 每轮刷新全部窗格，Windows 逐个轮询。
 local APPS = {}
 
 -- children 识别来源的已记缓存：[pane_id] = true。「identify via children」日志
@@ -135,9 +134,12 @@ local function candidates_of(info)
       local arg = info.argv[i]
       cands[#cands + 1] = basename(arg)
       -- npm 安装的 Pi 在 Windows 上显示为 node.exe，入口文件名只有 cli.js。
-      if windows and type(arg) == 'string' and
-        arg:lower():gsub('\\', '/'):match('/pi%-coding%-agent/dist/cli%.js$') then
-        cands[#cands + 1] = 'pi'
+      if windows and type(arg) == 'string' then
+        local entry = arg:lower():gsub('\\', '/')
+        if entry:match('/pi%-coding%-agent/dist/cli%.js$') or
+          entry:match('/pi%-coding%-agent/dist/bundle/cli%.js$') then
+          cands[#cands + 1] = 'pi'
+        end
       end
     end
   end
@@ -487,10 +489,11 @@ local function clear(pid)
   append_transition({ pane = pid, agent = r.agent, from = r.state, to = 'gone', cwd = r.cwd })
 end
 
--- ── 每轮扫描 ── 返回 (扫到 pane 数, agent pane 数)
+-- Windows 每轮只查一个前台进程。仍记录所有窗格，避免误判其他 Agent 已退出。
+local scan_index = 1
 local function scan()
   local seen = {}
-  local n_agents = 0
+  local n_seen = 0
   local focused = focused_panes()
   clear_unread() -- "已读"：焦点窗口的活动 pane 清未读（在计数前先做，语义无冲突）
   for _, w in ipairs(wezterm.mux.all_windows()) do
@@ -503,6 +506,8 @@ local function scan()
             pcall(function()
               local pid = pane:pane_id()
               seen[pid] = true
+              n_seen = n_seen + 1
+              if windows and n_seen ~= scan_index then return end
               local info = pane:get_foreground_process_info()
               if type(info) == 'table' then
                 local agent, src = identify(info)
@@ -511,7 +516,6 @@ local function scan()
                 if exe == '' then exe = tostring(info.name or '') end
                 APPS[pid] = agent or exe
                 if agent then
-                  n_agents = n_agents + 1
                   if src == 'children' and not seen_src[pid] then
                     seen_src[pid] = true
                     dbg(('identify via children: pane %d = %s'):format(pid, agent))
@@ -527,8 +531,7 @@ local function scan()
       end
     end
   end
-  local n_seen = 0
-  for _ in pairs(seen) do n_seen = n_seen + 1 end
+  if windows then scan_index = scan_index < n_seen and scan_index + 1 or 1 end
   for pid in pairs(STATE) do
     if not seen[pid] then clear(pid) end
   end
@@ -561,7 +564,7 @@ local function scan()
     end)
     dirty = false
   end
-  return n_seen, n_agents
+  return n_seen
 end
 
 -- ── 轮询链（存活权杖制 + 心跳看门狗）──
@@ -585,9 +588,12 @@ local function tick(token)
   end
   last_beat = os.time()
   if next(STATE) == nil then load_global() end      -- 重评估后回温
-  local ok = pcall(scan)
+  local ok, count = pcall(scan)
   if not ok then dbg('scan ERR') end
-  wezterm.time.call_after(TICK, function() tick(token) end)
+  local delay = TICK
+  -- 每秒最多调度十轮，实际复查间隔还包括查询耗时。
+  if windows and ok then delay = TICK / math.max(1, math.min(count, 10)) end
+  wezterm.time.call_after(delay, function() tick(token) end)
 end
 
 local function arm()
@@ -691,7 +697,7 @@ function M.tab_unread(tab)
 end
 
 -- 標題程序名（wezterm.lua 的「TABn APPNAME」取名，三層兜底）：
---   ① STATE agent（JSON 跨 reload 回温，套壳启动已识别）② APPS 每秒缓存
+--   ① STATE agent（JSON 跨 reload 回温，套壳启动已识别）② APPS 缓存
 --   ③ TabInformation.active_pane.foreground_process_name 静态快照
 -- 返回 nil = 三层都拿不到（调用方自回退 '·'）
 function M.app_name(tab)

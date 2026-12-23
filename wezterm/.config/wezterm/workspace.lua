@@ -12,21 +12,14 @@
 --   · Tab 补全 · ↑↓/Ctrl+P·N 移动 · Enter 跳转（无匹配=新建并跳转）
 --   · Esc 退出(2026-09-09 拆除刪除流:要刪工作區進去手動關 tab)
 --
--- 结果消费（零状态设计——2026-09 悬案调查的最终形态）：
---   TUI 把动作编码进 pane 标题（OSC2 推 'ws-pick:<op>:<name>'，rime 同款机制，
---   必然唤醒配置侧）并保活 1.2s + 退出（pane 关闭→布局变化同样唤醒）。
---   配置侧每次 update-right-status 扫描 mux pane 标题：有结果→消费。不定时器、
---   不依赖 GLOBAL——重载（rime 切 IME 每次全量重求值）杀不死任何东西。
---   （result 文件通道已於 2026-09-09 死代码清理退役：本 build 配置 Lua 看不见
---   子进程新建的 /tmp 文件，该文件从无读者）
+-- 选择器用标题传回结果。状态栏和焦点事件负责读取，定时器在空闲时补查。
 --
 -- ═══ 2026-09 悬案调查结论（全部实验证实）═══
 -- ① perform_action(overlay{action=action_callback}) 嵌套=死路：运行时注册的回调
 --    死于下一次配置重求值——本模块一律求值期注册/仅 perform 内建 action
 -- ② 求值期注册的回调重载免疫（is-test2 F5 于 8Hz 风暴中幸存）
--- ③ set_config_overrides → 一次全量重求值；rime 每切一次 IME 即重载一次；
---    重载杀光 pending 定时器并重置 Lua 状态 → 消费逻辑必须事件驱动+零状态
--- ④ wezterm.GLOBAL 写入在重载后丢失（vanish 日志实证）→ 本模块不用 GLOBAL 存状态
+-- ③ 配置重载可能打断定时器，状态栏事件会按需重新挂接。
+-- ④ GLOBAL.ws_alive 在 Linux 是标记 1，在 Windows 保存选择器的窗格 ID。
 -- ⑤ /tmp 下的配置文件会被过度监视（勿用）；SplitPane/pane:split 未知字段静默忽略
 -- ⑥ 删除工作区无 mux 原语：枚举 pane → os.execute 后台异步 cli kill-pane
 --    （同步 cli 死锁 GUI）——已於 2026-09-09 整體拆除(守則⑨:禁異步 kill-pane)
@@ -144,16 +137,21 @@ end
 local last_sig, last_sig_at = '', 0 -- 已消费签名＋时间戳（防重复；见 consume_pending 内注）
 
 local function consume_pending(window, pane)
-  local found_op, found_name, found_pane = nil, nil, nil
-  pcall(function()
+  local found_op, found_name
+  local picker_id = windows and wezterm.GLOBAL.ws_alive
+  local picker_seen = false
+  local scan_ok = pcall(function()
     for _, w in ipairs(wezterm.mux.all_windows()) do
       for _, tb in ipairs(w:tabs() or {}) do
-        for _, pp in ipairs(tb:panes() or {}) do
-          local title = select(2, pcall(function() return pp:get_title() end)) or ''
-          local op, name = title:match('^ws%-pick:(%a+):(.*)$')
-          if op and #op > 0 then
-            found_op, found_name, found_pane = op, name, pp
-            break
+        local panes = tb:panes() or {}
+        for _, pp in ipairs(panes) do
+          local is_picker = picker_id and pp:pane_id() == picker_id
+          if is_picker then picker_seen = true end
+          -- Windows 无标题时会同步查进程。只在分屏或选择器独占标签时读标题。
+          if not windows or #panes > 1 or is_picker then
+            local title = select(2, pcall(function() return pp:get_title() end)) or ''
+            found_op, found_name = title:match('^ws%-pick:(%a+):(.*)$')
+            if found_op then break end
           end
         end
         if found_op then break end
@@ -161,7 +159,8 @@ local function consume_pending(window, pane)
       if found_op then break end
     end
   end)
-  if not found_op then return false end
+  -- Esc 退出不写标题。仅在完整扫描确认选择器已关闭后结束轮询。
+  if not found_op then return scan_ok and picker_id and not picker_seen end
 
   -- 時間窗去重（2026-09-09）：舊簽名只有 op:name 且永不過期——連續兩次切同
   -- 一個工作區（dev→scratch→dev 高頻流）第二次被靜默吞掉。改為「同名且 3s
@@ -184,29 +183,21 @@ local function consume_pending(window, pane)
   return true
 end
 
--- 定时器兜底链：150ms 扫描标题消费（探针实测 idle 时 urs 不触发，链可靠跳动）；
--- 消费即停；90s 上限防幽灵；重载杀链后由 urs 处理器重挂（GLOBAL 标量存活）
--- 自滅修復（P1-3 2026-09-09）：cancel 無標題可消費 → ws_alive 無人清 →
--- urs 每 250ms 重掛且 arm_poll 無條件清零 poll_ticks → 90s 上限被永遠重置，
--- cancel 後鏈成永動機（每 150ms 全 mux 掃描直到下次成功切換）。修：fresh
--- 參數分離「開抽屜重掛」與「urs 續掛」——只有前者重置計數；到點自滅順手清
--- ws_alive。無害性：消費主通道是 urs 處理器自身的 consume_pending（每次必
--- 跑），本鏈只是 urs 安静時的保險帶；清標誌只影響續掛，抽屜超 90s 再選仍
--- 被 urs 兜住。
+-- 空闲时每 150ms 补查一次。仅打开选择器时清零计数，避免状态栏反复续挂延长超时。
 local poll_token, poll_ticks = 0, 0
 local function arm_poll(window, pane, fresh)
   poll_token = poll_token + 1
   if fresh then poll_ticks = 0 end
   local tok = poll_token
   local function tick()
-    if poll_token ~= tok then return end
+    if poll_token ~= tok or (windows and not wezterm.GLOBAL.ws_alive) then return end
     poll_ticks = poll_ticks + 1
     if consume_pending(window, pane) then
       wezterm.GLOBAL.ws_alive = nil
       return
     end
     if poll_ticks > 600 then
-      wezterm.GLOBAL.ws_alive = nil -- 90s 兜底：自滅並清標誌，urs 不再續掛
+      wezterm.GLOBAL.ws_alive = nil
       return
     end
     wezterm.time.call_after(0.15, tick)
@@ -263,7 +254,7 @@ local function open_drawer(window, pane)
   end)
   if ok and p2 then
     dbg('drawer open pane=' .. tostring(select(2, pcall(function() return p2:pane_id() end))))
-    wezterm.GLOBAL.ws_alive = 1
+    wezterm.GLOBAL.ws_alive = windows and p2:pane_id() or 1
     arm_poll(window, pane, true) -- fresh=true：開抽屜才重置 90s 計數（見 arm_poll 注）
   else
     dbg('split err: ' .. tostring(p2))
@@ -276,14 +267,13 @@ M.keys = {
   { key = 'O', mods = 'CTRL|SHIFT', action = wezterm.action_callback(open_drawer) },
 }
 
--- update-right-status：渲染 + 结果消费（rime 同款：标题推送/任意活动必发本事件；
--- 零状态 → 重载杀不死任何东西）
+-- 状态栏刷新时读取选择结果，必要时恢复轮询。
 wezterm.on('update-right-status', function(window, pane)
   render(window, pane)
   if consume_pending(window, pane) then
     wezterm.GLOBAL.ws_alive = nil
   end
-  if wezterm.GLOBAL.ws_alive == 1 then arm_poll(window, pane, false) end -- 續掛不重置計數（自滅修復）
+  if wezterm.GLOBAL.ws_alive then arm_poll(window, pane, false) end -- 續掛不重置計數（自滅修復）
 end)
 
 -- 焦点回迁（抽屉关闭后必发）：第三消费入口
